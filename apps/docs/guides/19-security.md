@@ -1,0 +1,68 @@
+# Security best practices
+
+## Your side
+
+- Keep the secret key and the webhook secret in environment variables or a secret manager, on servers only.
+- Use a different project and key for each environment.
+- Rotate keys when someone with access leaves.
+- Exclude personal data you do not need to restore.
+- Use `protectedFields` for values a restore must never change.
+- Leave **Let API keys approve** off unless you need it.
+- Keep database backups. UNDO does not replace them.
+
+## How requests are signed
+
+The SDK does this for you. From another language, send these headers:
+
+| Header | Content |
+| --- | --- |
+| `X-Undo-Key` | Public key |
+| `X-Undo-Timestamp` | Unix time in seconds, at most 5 minutes off |
+| `X-Undo-Nonce` | 16 to 64 random letters, digits, `-` or `_`. Use each one once |
+| `X-Undo-Signature` | `v1=` and the HMAC-SHA256 with your secret key, in hexadecimal |
+
+The signed text has six lines, joined with a line feed:
+
+```text
+undo-request-v1
+{METHOD}
+{path with query, for example /api/v1/events?limit=5}
+{timestamp}
+{nonce}
+{sha256 of the body in hexadecimal, or of nothing}
+```
+
+```js
+const crypto = require('node:crypto');
+
+async function call(method, path, payload) {
+  const body = payload ? JSON.stringify(payload) : '';
+  const timestamp = Math.floor(Date.now() / 1000);
+  const nonce = crypto.randomBytes(16).toString('hex');
+  const hash = crypto.createHash('sha256').update(body).digest('hex');
+  const text = ['undo-request-v1', method, path, timestamp, nonce, hash].join('\n');
+  const signature = `v1=${crypto.createHmac('sha256', process.env.UNDO_SECRET_KEY).update(text).digest('hex')}`;
+  const response = await fetch(`https://undo.example.com${path}`, {
+    method,
+    headers: {
+      'content-type': 'application/json',
+      'x-undo-key': process.env.UNDO_PUBLIC_KEY,
+      'x-undo-timestamp': String(timestamp),
+      'x-undo-nonce': nonce,
+      'x-undo-signature': signature,
+    },
+    ...(body ? { body } : {}),
+  });
+  return response.json();
+}
+```
+
+## UNDO's side
+
+- The project is taken from the key. A project ID sent by the caller never gives access.
+- Secret keys are encrypted with AES-256-GCM and shown once. They are not hashed, because checking an HMAC needs the original.
+- Passwords are hashed with bcrypt. Sessions use short access tokens and rotating refresh tokens in an HttpOnly cookie.
+- Data of other customers is reported as not found.
+- Webhooks cannot be sent to private networks.
+- Platform administrators see names, counts and system state. They cannot open your history, and their requests are logged.
+- Request bodies are never written to the logs.

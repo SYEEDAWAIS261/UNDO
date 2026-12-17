@@ -1,0 +1,47 @@
+{
+  "name": "undo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "UNDO: change history and granular recovery infrastructure for applications.",
+  "workspaces": [
+    "packages/*",
+    "apps/api",
+    "apps/web",
+    "examples/*"
+  ],
+  "engines": {
+    "node": ">=22.12"
+  },
+  "scripts": {
+    "setup": "node scripts/setup-env.js",
+    "db:up": "docker compose up -d mongo",
+    "db:down": "docker compose down",
+    "seed": "npm run seed -w @undo/api",
+    "admin:create": "npm run admin:create -w @undo/api --",
+    "predev": "node scripts/setup-env.js",
+    "dev": "concurrently -k -n api,web,store -c blue,cyan,gray \"npm run dev -w @undo/api\" \"npm run dev -w @undo/web\" \"npm run dev -w @undo/demo-store\"",
+    "dev:api": "npm run dev -w @undo/api",
+    "dev:web": "npm run dev -w @undo/web",
+    "dev:store": "npm run dev -w @undo/demo-store",
+    "build": "npm run build -w @undo/web",
+    "start": "npm run start -w @undo/api",
+    "lint": "eslint .",
+    "test": "npm run test:sdk && npm run test:api",
+    "test:sdk": "vitest run --config tests/vitest.sdk.config.js",
+    "test:api": "vitest run --config tests/vitest.api.config.js",
+    "test:e2e": "playwright test --config tests/e2e/playwright.config.js",
+    "pack:sdk": "node scripts/pack-sdk.js",
+    "openapi": "npm run openapi -w @undo/api"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.0",
+    "@playwright/test": "^1.66.0",
+    "concurrently": "^10.1.0",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.0.0",
+    "globals": "^17.0.0",
+    "supertest": "^7.3.2",
+    "vitest": "^5.1.2"
+  }
+}

@@ -1,0 +1,104 @@
+import * as v from '../validators/common.js';
+import { accountLimiter, authLimiter } from '../middleware/limits.js';
+import * as auth from '../services/auth.service.js';
+import { clearSessionCookie, endSession, refreshSession, requireSameOrigin, revokeSessions } from '../services/session.service.js';
+import { audit } from '../services/audit.service.js';
+import { User } from '../models/index.js';
+import { conflict } from '../utils/errors.js';
+
+const { z } = v;
+const token = z.object({ token: z.string().min(20).max(200) });
+const tag = 'Account';
+
+export const authRoutes = [
+  {
+    method: 'post', path: '/auth/register', auth: 'public', tag, status: 201, limiter: authLimiter, summary: 'Create an account',
+    body: z.object({
+      name: v.personName, email: v.email, password: v.password, confirmPassword: z.string(),
+      acceptTerms: z.literal(true, 'Accept the terms to continue'),
+    }).refine((b) => b.password === b.confirmPassword, { path: ['confirmPassword'], message: 'The passwords do not match' }),
+    handler: ({ body, req }) => auth.register(body, req),
+  },
+  {
+    method: 'post', path: '/auth/login', auth: 'public', tag, limiter: [authLimiter, accountLimiter], summary: 'Sign in',
+    body: z.object({ email: v.email, password: z.string().min(1, 'is required').max(200) }),
+    handler: ({ body, req, res }) => auth.login(body, { req, res }),
+  },
+  {
+    method: 'post', path: '/auth/refresh', auth: 'public', tag, summary: 'Get a new access token from the refresh cookie',
+    description: 'Needs the `undo_refresh` cookie and the header `X-Requested-With: undo-web`.',
+    handler: async ({ req, res }) => {
+      requireSameOrigin(req);
+      const { user, ...rest } = await refreshSession({ req, res });
+      return { ...rest, user: auth.serializeUser(user) };
+    },
+  },
+  {
+    method: 'post', path: '/auth/logout', auth: 'public', tag, summary: 'Sign out of this session',
+    handler: async ({ req, res }) => { requireSameOrigin(req); await endSession({ req, res }); },
+  },
+  {
+    method: 'post', path: '/auth/logout-all', auth: 'user', tag, summary: 'Sign out everywhere',
+    handler: async ({ auth: who, req, res }) => {
+      await revokeSessions(who.user._id);
+      clearSessionCookie(res);
+      await audit({ category: 'security', action: 'user.logout_all', auth: who, req });
+    },
+  },
+  {
+    method: 'post', path: '/auth/verify-email', auth: 'public', tag, limiter: authLimiter, summary: 'Confirm an email address',
+    body: token, handler: ({ body }) => auth.verifyEmail(body.token),
+  },
+  {
+    method: 'post', path: '/auth/resend-verification', auth: 'user', tag, limiter: authLimiter, summary: 'Send the confirmation email again',
+    handler: async ({ auth: { user } }) => {
+      if (user.emailVerifiedAt) throw conflict('ALREADY_VERIFIED', 'This email address is already confirmed');
+      const { queued } = await auth.sendVerification(user);
+      return { verificationEmail: queued ? 'queued' : 'not_sent' };
+    },
+  },
+  {
+    method: 'post', path: '/auth/forgot-password', auth: 'public', tag, limiter: [authLimiter, accountLimiter], summary: 'Request a password reset link',
+    description: 'Always succeeds, so it does not reveal whether an account exists.',
+    body: z.object({ email: v.email }), handler: async ({ body }) => { await auth.forgotPassword(body.email); },
+  },
+  {
+    method: 'post', path: '/auth/reset-password', auth: 'public', tag, limiter: authLimiter, summary: 'Set a new password from a reset link',
+    description: 'Signs out every session.',
+    body: token.extend({ password: v.password }), handler: async ({ body, req }) => { await auth.resetPassword(body, req); },
+  },
+
+  { method: 'get', path: '/me', auth: 'user', tag, summary: 'Your account', handler: ({ auth: { user } }) => auth.serializeUser(user) },
+  {
+    method: 'patch', path: '/me', auth: 'user', tag, summary: 'Update your profile and preferences',
+    body: z.object({
+      name: v.personName.optional(),
+      timezone: z.string().max(60).refine((tz) => { try { new Intl.DateTimeFormat('en', { timeZone: tz }); return true; } catch { return false; } }, 'is not a known time zone').optional(),
+      notifications: v.notificationPreferences.optional(),
+    }),
+    handler: async ({ auth: { user }, body }) => {
+      const set = {};
+      if (body.name) set.name = body.name;
+      if (body.timezone) set['preferences.timezone'] = body.timezone;
+      if (body.notifications) set['preferences.notifications'] = { ...user.preferences?.notifications, ...body.notifications };
+      return auth.serializeUser(await User.findByIdAndUpdate(user._id, { $set: set }, { returnDocument: 'after' }));
+    },
+  },
+  {
+    method: 'post', path: '/me/password', auth: 'user', tag, limiter: authLimiter, summary: 'Change your password',
+    description: 'Signs out every other session.',
+    body: z.object({ currentPassword: z.string().max(200), newPassword: v.password }),
+    handler: async ({ auth: who, body, req }) => { await auth.changePassword(who, body, req); },
+  },
+  { method: 'get', path: '/me/sessions', auth: 'user', tag, summary: 'Active sessions', handler: ({ auth: who }) => auth.listSessions(who) },
+  {
+    method: 'delete', path: '/me/sessions/:id', auth: 'user', tag, summary: 'End one session', params: v.idParam,
+    handler: async ({ auth: who, params }) => { await auth.revokeSession(who, params.id); },
+  },
+  {
+    method: 'post', path: '/me/delete', auth: 'user', tag, limiter: authLimiter, summary: 'Delete your account',
+    description: 'Also deletes every project in organizations you own.',
+    body: z.object({ password: z.string().max(200), confirm: z.string().max(254) }),
+    handler: async ({ auth: who, body, req, res }) => { await auth.deleteAccount(who, body, { req, res }); clearSessionCookie(res); },
+  },
+];

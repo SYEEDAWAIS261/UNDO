@@ -1,0 +1,17 @@
+{
+  "name": "@undo/demo-store",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "A small e-commerce app with its own database, connected to UNDO through the public SDK.",
+  "scripts": {
+    "dev": "node --watch-path=src src/server.js",
+    "start": "node src/server.js",
+    "reset": "node src/reset.js"
+  },
+  "dependencies": {
+    "@undo/sdk": "^1.0.0",
+    "express": "^5.3.0",
+    "mongoose": "^9.13.6"
+  }
+}

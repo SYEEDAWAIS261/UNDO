@@ -1,0 +1,65 @@
+# Complete installation on one server.
+#   docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.production up -d --build
+# See infrastructure/deployment/DEPLOYMENT.md.
+name: undo
+
+x-api: &api
+  build:
+    context: ../..
+    dockerfile: infrastructure/docker/api.Dockerfile
+  image: undo-api
+  restart: unless-stopped
+  depends_on:
+    mongo:
+      condition: service_healthy
+  environment: &env
+    NODE_ENV: production
+    MONGODB_URI: ${MONGODB_URI:-mongodb://mongo:27017/undo?replicaSet=rs0&directConnection=true}
+    APP_URL: ${APP_URL:?Set APP_URL, for example https://undo.example.com}
+    JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
+    ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
+    SMTP_URL: ${SMTP_URL:-}
+    EMAIL_FROM: ${EMAIL_FROM:-UNDO <no-reply@localhost>}
+    # nginx in this file, plus your TLS proxy in front of it.
+    TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-2}
+    WORKER_INLINE: "false"
+
+services:
+  mongo:
+    image: mongo:7.0
+    restart: unless-stopped
+    # Reachable only from the other containers. No port is published.
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    volumes:
+      - mongo-data:/data/db
+    healthcheck:
+      test: >
+        mongosh --quiet --eval "
+        try { rs.status() } catch (e) { rs.initiate({ _id: 'rs0', members: [{ _id: 0, host: 'mongo:27017' }] }) }
+        if (!db.hello().isWritablePrimary) quit(1)"
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  api:
+    <<: *api
+
+  worker:
+    <<: *api
+    command: ["node", "apps/api/src/worker.js"]
+    healthcheck:
+      disable: true
+
+  web:
+    build:
+      context: ../..
+      dockerfile: infrastructure/docker/web.Dockerfile
+    image: undo-web
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "${HTTP_BIND:-127.0.0.1:8080}:80"
+
+volumes:
+  mongo-data:

@@ -1,0 +1,41 @@
+'use strict';
+
+// Named assignments (rather than spreads) so ES modules can import these by name.
+const { serialize, canonicalJson, isEqual, SerializationError } = require('./serialize');
+const { diff, applyChanges, revertChanges, flattenFields, getPath, hasPath, setPath, unsetPath, isPlainObject, isSafePath } = require('./diff');
+const { redact, isProhibitedField, isFieldIncomplete } = require('./redact');
+const { HEADERS, MAX_CLOCK_SKEW_SECONDS, sha256Hex, signRequest, verifyRequestSignature, signWebhook, verifyWebhookSignature, signWebhookResponse, verifyWebhookResponse, isTimestampFresh } = require('./signing');
+const { OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT } = require('./constants');
+
+module.exports.serialize = serialize;
+module.exports.canonicalJson = canonicalJson;
+module.exports.isEqual = isEqual;
+module.exports.SerializationError = SerializationError;
+module.exports.diff = diff;
+module.exports.applyChanges = applyChanges;
+module.exports.revertChanges = revertChanges;
+module.exports.flattenFields = flattenFields;
+module.exports.getPath = getPath;
+module.exports.hasPath = hasPath;
+module.exports.setPath = setPath;
+module.exports.unsetPath = unsetPath;
+module.exports.isPlainObject = isPlainObject;
+module.exports.isSafePath = isSafePath;
+module.exports.redact = redact;
+module.exports.isProhibitedField = isProhibitedField;
+module.exports.isFieldIncomplete = isFieldIncomplete;
+module.exports.HEADERS = HEADERS;
+module.exports.MAX_CLOCK_SKEW_SECONDS = MAX_CLOCK_SKEW_SECONDS;
+module.exports.sha256Hex = sha256Hex;
+module.exports.signRequest = signRequest;
+module.exports.verifyRequestSignature = verifyRequestSignature;
+module.exports.signWebhook = signWebhook;
+module.exports.verifyWebhookSignature = verifyWebhookSignature;
+module.exports.signWebhookResponse = signWebhookResponse;
+module.exports.verifyWebhookResponse = verifyWebhookResponse;
+module.exports.isTimestampFresh = isTimestampFresh;
+module.exports.OPERATIONS = OPERATIONS;
+module.exports.EVENT_STATUS = EVENT_STATUS;
+module.exports.RECOVERY_STATUS = RECOVERY_STATUS;
+module.exports.ACTIVE_RECOVERY_STATUSES = ACTIVE_RECOVERY_STATUSES;
+module.exports.RESTORE_RESULT = RESTORE_RESULT;

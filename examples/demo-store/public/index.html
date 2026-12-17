@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Demo store</title>
+<style>
+  :root { color-scheme: light; }
+  body { margin: 0; font: 15px/1.5 system-ui, sans-serif; color: #1d2433; background: #fff; }
+  header, main { max-width: 1060px; margin: 0 auto; padding: 20px; }
+  header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; }
+  h1 { font-size: 22px; margin: 0; }
+  p { margin: 4px 0; color: #56607a; max-width: 70ch; }
+  .status { font-size: 14px; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 18px; }
+  button, input, select { font: inherit; padding: 6px 10px; border: 1px solid #b9c0d0; border-radius: 4px; background: #fff; color: inherit; }
+  button { cursor: pointer; } button:hover { background: #f1f3f8; } button.danger { border-color: #c9776f; color: #9d2b20; }
+  :focus-visible { outline: 2px solid #2b44c7; outline-offset: 2px; }
+  .scroll { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; min-width: 760px; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid #e4e7ee; vertical-align: middle; }
+  th { font-weight: 600; } td input { width: 100%; box-sizing: border-box; } td.n { width: 110px; } td.s { width: 80px; } td.a { white-space: nowrap; width: 1%; }
+  #message { min-height: 1.5em; color: #1d2433; }
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Demo store</h1><p>A separate shop application with its own database. Change something here, then restore it from UNDO.</p></div>
+  <div class="status" id="status" role="status">Checking connection…</div>
+</header>
+<main>
+  <div class="bar">
+    <label>Signed in as <select id="user"><option value="sara">Sara Ahmed</option><option value="bilal">Bilal Khan</option></select></label>
+    <button id="refresh">Refresh</button>
+    <button id="import" class="danger">Run a faulty price import</button>
+    <button id="delete-all" class="danger">Delete all products</button>
+  </div>
+  <div id="message" role="status" aria-live="polite"></div>
+  <div class="scroll"><table><thead><tr><th>Product</th><th>Price (Rs)</th><th>Stock</th><th>Description</th><th></th></tr></thead><tbody id="rows"></tbody></table></div>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const say = (text) => { $('message').textContent = text; };
+  async function api(path, options = {}) {
+    const res = await fetch(`/api${path}`, { ...options, headers: { 'content-type': 'application/json', 'x-demo-user': $('user').value } });
+    const body = res.status === 204 ? null : await res.json();
+    if (!res.ok) throw new Error(body.error);
+    return body;
+  }
+  const run = (work) => async (...args) => { try { await work(...args); } catch (e) { say(e.message); } };
+
+  function row(p) {
+    const tr = document.createElement('tr');
+    tr.dataset.id = p._id;
+    const fields = { name: p.name, price: p.price, stock: p.stock, description: p.description };
+    const inputs = {};
+    for (const [key, value] of Object.entries(fields)) {
+      const td = document.createElement('td');
+      td.className = { price: 'n', stock: 's' }[key] || '';
+      const input = document.createElement('input');
+      input.value = value; input.name = key; input.setAttribute('aria-label', `${key} of ${p.name}`);
+      if (key === 'price' || key === 'stock') { input.type = 'number'; input.min = 0; }
+      inputs[key] = input; td.append(input); tr.append(td);
+    }
+    const save = Object.assign(document.createElement('button'), { textContent: 'Save' });
+    save.onclick = run(async () => {
+      const patch = Object.fromEntries(Object.entries(inputs).filter(([k, i]) => i.value !== String(fields[k])).map(([k, i]) => [k, i.type === 'number' ? Number(i.value) : i.value]));
+      if (!Object.keys(patch).length) { say('Nothing changed.'); return; }
+      await api(`/products/${p._id}`, { method: 'PATCH', body: JSON.stringify(patch) });
+      say(`Saved ${p.name}.`); await load();
+    });
+    const remove = Object.assign(document.createElement('button'), { textContent: 'Delete', className: 'danger' });
+    remove.onclick = run(async () => { await api(`/products/${p._id}`, { method: 'DELETE' }); say(`Deleted ${p.name}.`); await load(); });
+    const td = document.createElement('td'); td.className = 'a'; td.append(save, ' ', remove); tr.append(td);
+    return tr;
+  }
+  const load = run(async () => {
+    const [status, products] = await Promise.all([api('/status'), api('/products')]);
+    $('status').textContent = status.connected ? 'Connected to UNDO. ' : status.problem;
+    if (status.connected) $('status').append(Object.assign(document.createElement('a'), { href: `${status.dashboardUrl}/app/activity?projectId=${status.projectId}`, textContent: 'Open activity' }));
+    $('rows').replaceChildren(...products.map(row));
+    if (!products.length) say('There are no products. Restore them from UNDO.');
+  });
+  $('refresh').onclick = load;
+  $('import').onclick = run(async () => { const r = await api('/mistakes/price-import', { method: 'POST' }); say(`The import changed ${r.count} prices. All of them are wrong.`); await load(); });
+  $('delete-all').onclick = run(async () => { const r = await api('/mistakes/delete-all', { method: 'POST' }); say(`Deleted ${r.count} products.`); await load(); });
+  load();
+</script>
+</body>
+</html>

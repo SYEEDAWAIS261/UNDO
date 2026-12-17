@@ -1,0 +1,163 @@
+import {
+  ApiCredential, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
+} from '../models/index.js';
+import { encryptSecret, randomId } from '../utils/crypto.js';
+import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
+import { administeredOrganizations, projectOwnerIds } from './access.service.js';
+import { audit } from './audit.service.js';
+import { connectionStatus } from './connection.service.js';
+import { DEFAULT_RULES } from './detection.service.js';
+import { notify } from './notification.service.js';
+import { assertPlanFeature, assertPlanLimit, organizationPlan } from './usage.service.js';
+
+const PURGE_AFTER_DAYS = 30;
+
+export const serializeProject = (p, role) => ({
+  id: p.publicId, name: p.name, description: p.description, environment: p.environment, integrationType: p.integrationType,
+  status: p.status, connectionStatus: connectionStatus(p), connection: p.connection || {},
+  settings: {
+    retentionDays: p.settings.retentionDays, excludedFields: p.settings.excludedFields,
+    approval: p.settings.recovery.approval, allowApiApproval: p.settings.recovery.allowApiApproval,
+  },
+  role, isDemo: p.isDemo, createdAt: p.createdAt,
+});
+
+export async function createProject(auth, input, req) {
+  if (!auth.user.emailVerifiedAt) throw forbidden('Confirm your email address before creating a project', 'EMAIL_NOT_VERIFIED');
+  const organizations = await administeredOrganizations(auth.user._id);
+  const organization = input.organizationId
+    ? organizations.find((o) => o.publicId === input.organizationId)
+    : organizations.find((o) => String(o.owner) === String(auth.user._id)) || organizations[0];
+  if (!organization) throw notFound('Organization');
+  const existing = await Project.countDocuments({ organization: organization._id, deletedAt: null });
+  await assertPlanLimit(organization._id, 'projects', existing, existing === 1 ? 'project' : 'projects');
+
+  const plan = await organizationPlan(organization._id);
+  const project = await Project.create({
+    organization: organization._id, createdBy: auth.user._id,
+    name: input.name, description: input.description, environment: input.environment, integrationType: input.integrationType,
+    settings: { retentionDays: Math.min(plan.limits.retentionDays ?? 365, 365) },
+  });
+  await DetectionRule.insertMany(DEFAULT_RULES.slice(0, plan.limits.detectionRules ?? undefined).map((r) => ({ ...r, project: project._id })));
+  const credential = await createCredential(project, { name: 'Default key', createdBy: auth.user._id });
+  await audit({ action: 'project.created', auth, project: project._id, organization: organization._id, target: project.publicId, req });
+  return { project: serializeProject(project, 'owner'), credential };
+}
+
+export async function updateProject(project, input, { auth, req }) {
+  if (input.retentionDays !== undefined) {
+    const plan = await organizationPlan(project.organization);
+    const max = plan.limits.retentionDays;
+    if (max !== null && input.retentionDays > max) throw badRequest('RETENTION_TOO_LONG', `The ${plan.name} plan keeps history for up to ${max} days`);
+  }
+  if (input.approval === 'two_person') await assertPlanFeature(project.organization, 'twoPersonApproval', 'Two-person approval');
+
+  for (const key of ['name', 'description', 'environment', 'integrationType']) if (input[key] !== undefined) project[key] = input[key];
+  for (const key of ['retentionDays', 'excludedFields']) if (input[key] !== undefined) project.settings[key] = input[key];
+  for (const key of ['approval', 'allowApiApproval']) if (input[key] !== undefined) project.settings.recovery[key] = input[key];
+  await project.save();
+  await audit({ action: 'project.updated', auth, project: project._id, target: project.publicId, details: { changed: Object.keys(input) }, req });
+  return project;
+}
+
+/** Access ends immediately. The data is purged by the retention job after 30 days. */
+export async function deleteProject(project, { auth, req }) {
+  const now = new Date();
+  await Project.updateOne({ _id: project._id }, { deletedAt: now, purgeAfter: new Date(now.getTime() + PURGE_AFTER_DAYS * 86400_000) });
+  await ApiCredential.updateMany({ project: project._id, status: 'active' }, { status: 'revoked', revokedAt: now });
+  await RecoveryRequest.updateMany(
+    { project: project._id, status: { $in: ['PENDING_APPROVAL', 'QUEUED'] } },
+    { $set: { status: 'CANCELLED', finishedAt: now }, $unset: { activeKey: '' } },
+  );
+  await audit({ action: 'project.deleted', auth, project: project._id, target: project.publicId, req });
+}
+
+export async function projectStats(project) {
+  const scope = { project: project._id };
+  const [events, records, incidents, recoveries, integrations, webhook, storage] = await Promise.all([
+    Event.countDocuments(scope),
+    ResourceState.countDocuments(scope),
+    Incident.countDocuments({ ...scope, status: { $in: ['open', 'acknowledged', 'investigating'] } }),
+    RecoveryRequest.countDocuments({ ...scope, status: 'SUCCEEDED' }),
+    Integration.countDocuments({ ...scope, enabled: true }),
+    WebhookEndpoint.exists(scope),
+    Event.aggregate([{ $match: scope }, { $group: { _id: null, bytes: { $sum: '$sizeBytes' } } }]),
+  ]);
+  return { events, records, activeIncidents: incidents, recoveries, integrations, hasWebhook: Boolean(webhook), storageBytes: storage[0]?.bytes || 0 };
+}
+
+export async function projectOrganization(project) {
+  const org = await Organization.findById(project.organization).lean();
+  return org && { id: org.publicId, name: org.name };
+}
+
+// ------------------------------------------------------------- credentials
+
+export const serializeCredential = (c) => ({
+  id: c.publicId, name: c.name, publicKey: c.publicKey, secretLast4: c.secretLast4,
+  status: c.status === 'active' && c.expiresAt && c.expiresAt <= new Date() ? 'expired' : c.status,
+  expiresAt: c.expiresAt || null, lastUsedAt: c.lastUsedAt || null, useCount: c.useCount,
+  createdAt: c.createdAt, revokedAt: c.revokedAt || null, rotatedFrom: c.rotatedFrom || null,
+});
+
+/** The secret is part of this return value only. It cannot be read back later. */
+export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom }) {
+  const secretKey = `undo_sk_${randomId(40)}`;
+  const credential = new ApiCredential({
+    project: project._id, name, expiresAt, createdBy, rotatedFrom, publicKey: `undo_pk_${randomId(24)}`, secretLast4: secretKey.slice(-4),
+  });
+  credential.secretEncrypted = encryptSecret(secretKey, credential.publicId);
+  await credential.save();
+  return { ...serializeCredential(credential), secretKey, projectId: project.publicId };
+}
+
+const MAX_ACTIVE_KEYS = 10;
+
+export async function addCredential(project, input, { auth, req }) {
+  if (await ApiCredential.countDocuments({ project: project._id, status: 'active' }) >= MAX_ACTIVE_KEYS) {
+    throw conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
+  }
+  const created = await createCredential(project, { ...input, createdBy: auth.user._id });
+  await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req });
+  return created;
+}
+
+/**
+ * Creates a replacement key. The old one keeps working for `graceMinutes`, so applications can be
+ * updated without downtime. Zero stops it immediately.
+ */
+export async function rotateCredential(project, { credentialId, graceMinutes }, { auth, req }) {
+  const old = await ApiCredential.findOne({ publicId: credentialId, project: project._id });
+  if (!old) throw notFound('API key');
+  if (old.status !== 'active') throw conflict('CREDENTIAL_REVOKED', 'This key is already revoked');
+  const created = await createCredential(project, { name: old.name, createdBy: auth.user._id, rotatedFrom: old.publicId });
+  if (graceMinutes > 0) {
+    const end = new Date(Date.now() + graceMinutes * 60_000);
+    if (!old.expiresAt || old.expiresAt > end) old.expiresAt = end;
+  } else {
+    old.status = 'revoked';
+    old.revokedAt = new Date();
+  }
+  await old.save();
+  await credentialChanged(project, 'credential.rotated', `API key "${old.name}" was rotated`, old.publicId, { auth, req });
+  return { credential: created, previous: serializeCredential(old) };
+}
+
+export async function revokeCredential(project, credentialId, { auth, req }) {
+  const credential = await ApiCredential.findOneAndUpdate(
+    { publicId: credentialId, project: project._id, status: 'active' }, { status: 'revoked', revokedAt: new Date() }, { returnDocument: 'after' },
+  );
+  if (!credential) throw notFound('Active API key');
+  await credentialChanged(project, 'credential.revoked', `API key "${credential.name}" was revoked`, credential.publicId, { auth, req });
+  return serializeCredential(credential);
+}
+
+async function credentialChanged(project, action, title, target, { auth, req }) {
+  await audit({ category: 'security', action, auth, project: project._id, target, req });
+  await notify({
+    users: await projectOwnerIds(project), project, type: 'credential.changed', title: `${title} in ${project.name}`,
+    body: `Changed by ${auth.user.name}.`, link: `/app/projects/${project.publicId}/credentials`,
+  });
+}
+
+export const listMembers = (project) => ProjectMember.find({ project: project._id }).populate('user').sort({ createdAt: 1 });

@@ -1,0 +1,41 @@
+import { createApp } from './app.js';
+import { env } from './config/env.js';
+import { logger } from './config/logger.js';
+import { connectDatabase, createIndexes, disconnectDatabase } from './config/database.js';
+import { ensurePlans } from './services/plan.service.js';
+import { startWorker } from './jobs/queue.js';
+import { handlers, schedule } from './jobs/handlers.js';
+
+async function start() {
+  await connectDatabase();
+  await createIndexes();
+  await ensurePlans();
+  const stopWorker = env.WORKER_INLINE ? startWorker(handlers, { schedule }) : async () => {};
+  const server = createApp().listen(env.PORT, () => {
+    logger.info(`UNDO API is listening on http://localhost:${env.PORT}`);
+    if (env.devOutbox) logger.info(`Emails are not sent. Read them at ${env.APP_URL}/dev/outbox`);
+  });
+  server.on('error', (err) => { logger.fatal({ err }, 'Could not start the HTTP server'); process.exit(1); });
+
+  let stopping = false;
+  const stop = async (signal) => {
+    if (stopping) return;
+    stopping = true;
+    logger.info(`${signal} received, shutting down`);
+    setTimeout(() => process.exit(1), 15_000).unref();
+    server.closeIdleConnections();
+    await new Promise((resolve) => { server.close(resolve); });
+    await stopWorker();
+    await disconnectDatabase();
+    process.exit(0);
+  };
+  process.on('SIGTERM', () => stop('SIGTERM'));
+  process.on('SIGINT', () => stop('SIGINT'));
+}
+
+start().catch((error) => {
+  const unreachable = error.name === 'MongooseServerSelectionError';
+  logger.fatal(unreachable ? `Could not connect to MongoDB: ${error.message}. Start it with "npm run db:up"` : { err: error }, unreachable ? undefined : 'Startup failed');
+  process.exitCode = 1;
+  setTimeout(() => process.exit(1), 200);
+});

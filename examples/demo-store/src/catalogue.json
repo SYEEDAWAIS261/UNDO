@@ -1,0 +1,221 @@
+[
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80001",
+  "name": "HP EliteBook 840 G8",
+  "category": "Laptops",
+  "price": 85000,
+  "stock": 10,
+  "description": "Business laptop with a 14-inch display.",
+  "specs": {
+   "cpu": "Core i5-1145G7",
+   "ram": "16 GB",
+   "storage": "512 GB SSD"
+  },
+  "images": [
+   {
+    "url": "/images/hp-elitebook-840-g8.jpg",
+    "alt": "HP EliteBook 840 G8"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80002",
+  "name": "Lenovo ThinkPad T14 Gen 2",
+  "category": "Laptops",
+  "price": 92000,
+  "stock": 7,
+  "description": "Durable laptop for office work.",
+  "specs": {
+   "cpu": "Core i5-1135G7",
+   "ram": "16 GB",
+   "storage": "512 GB SSD"
+  },
+  "images": [
+   {
+    "url": "/images/lenovo-thinkpad-t14-gen-2.jpg",
+    "alt": "Lenovo ThinkPad T14 Gen 2"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80003",
+  "name": "Dell Latitude 5420",
+  "category": "Laptops",
+  "price": 78000,
+  "stock": 12,
+  "description": "14-inch laptop, tested and cleaned.",
+  "specs": {
+   "cpu": "Core i5-1145G7",
+   "ram": "8 GB",
+   "storage": "256 GB SSD"
+  },
+  "images": [
+   {
+    "url": "/images/dell-latitude-5420.jpg",
+    "alt": "Dell Latitude 5420"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80004",
+  "name": "Dell UltraSharp 27 monitor",
+  "category": "Monitors",
+  "price": 64000,
+  "stock": 9,
+  "description": "27-inch QHD monitor with USB-C.",
+  "specs": {
+   "panel": "IPS",
+   "resolution": "2560 x 1440"
+  },
+  "images": [
+   {
+    "url": "/images/dell-ultrasharp-27-monitor.jpg",
+    "alt": "Dell UltraSharp 27 monitor"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80005",
+  "name": "HP 24-inch monitor",
+  "category": "Monitors",
+  "price": 28500,
+  "stock": 21,
+  "description": "Full HD monitor with height adjustment.",
+  "specs": {
+   "panel": "IPS",
+   "resolution": "1920 x 1080"
+  },
+  "images": [
+   {
+    "url": "/images/hp-24-inch-monitor.jpg",
+    "alt": "HP 24-inch monitor"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80006",
+  "name": "Logitech MX Keys",
+  "category": "Accessories",
+  "price": 26500,
+  "stock": 18,
+  "description": "Wireless backlit keyboard.",
+  "specs": {
+   "layout": "US",
+   "connection": "Bluetooth"
+  },
+  "images": [
+   {
+    "url": "/images/logitech-mx-keys.jpg",
+    "alt": "Logitech MX Keys"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80007",
+  "name": "Logitech MX Master 3S",
+  "category": "Accessories",
+  "price": 24000,
+  "stock": 25,
+  "description": "Wireless mouse with quiet clicks.",
+  "specs": {
+   "dpi": "8000",
+   "connection": "Bluetooth"
+  },
+  "images": [
+   {
+    "url": "/images/logitech-mx-master-3s.jpg",
+    "alt": "Logitech MX Master 3S"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80008",
+  "name": "Anker 65W charger",
+  "category": "Accessories",
+  "price": 8900,
+  "stock": 60,
+  "description": "Compact USB-C wall charger.",
+  "specs": {
+   "power": "65 W",
+   "ports": "2"
+  },
+  "images": [
+   {
+    "url": "/images/anker-65w-charger.jpg",
+    "alt": "Anker 65W charger"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b80009",
+  "name": "Samsung 980 Pro 1 TB",
+  "category": "Storage",
+  "price": 27500,
+  "stock": 32,
+  "description": "NVMe solid state drive.",
+  "specs": {
+   "interface": "PCIe 4.0",
+   "capacity": "1 TB"
+  },
+  "images": [
+   {
+    "url": "/images/samsung-980-pro-1-tb.jpg",
+    "alt": "Samsung 980 Pro 1 TB"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b8000a",
+  "name": "Crucial 16 GB DDR4 memory",
+  "category": "Storage",
+  "price": 9800,
+  "stock": 44,
+  "description": "Laptop memory module.",
+  "specs": {
+   "speed": "3200 MHz",
+   "capacity": "16 GB"
+  },
+  "images": [
+   {
+    "url": "/images/crucial-16-gb-ddr4-memory.jpg",
+    "alt": "Crucial 16 GB DDR4 memory"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b8000b",
+  "name": "TP-Link Archer AX55",
+  "category": "Networking",
+  "price": 19500,
+  "stock": 14,
+  "description": "Dual-band Wi-Fi 6 router.",
+  "specs": {
+   "standard": "Wi-Fi 6",
+   "ports": "4"
+  },
+  "images": [
+   {
+    "url": "/images/tp-link-archer-ax55.jpg",
+    "alt": "TP-Link Archer AX55"
+   }
+  ]
+ },
+ {
+  "_id": "65f0a1b2c3d4e5f6a7b8000c",
+  "name": "Sony WH-1000XM4",
+  "category": "Audio",
+  "price": 71000,
+  "stock": 6,
+  "description": "Noise-cancelling headphones.",
+  "specs": {
+   "battery": "30 h",
+   "connection": "Bluetooth"
+  },
+  "images": [
+   {
+    "url": "/images/sony-wh-1000xm4.jpg",
+    "alt": "Sony WH-1000XM4"
+   }
+  ]
+ }
+]

@@ -1,0 +1,14 @@
+{
+  "name": "@undo/sdk",
+  "version": "1.0.0",
+  "description": "Official Node.js SDK for UNDO: capture changes, read version history and apply approved restores.",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "files": ["src", "README.md"],
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@undo/integration-core": "^1.0.0",
+    "@undo/shared": "^1.0.0"
+  }
+}

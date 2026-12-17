@@ -1,0 +1,306 @@
+import * as v from '../validators/common.js';
+import { reply } from '../utils/route.js';
+import { ApiCredential, AuditLog, DetectionRule, Integration, Organization, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
+import { accessibleProjects, administeredOrganizations, organizationRole, requireProject } from '../services/access.service.js';
+import * as projects from '../services/project.service.js';
+import * as team from '../services/team.service.js';
+import { audit } from '../services/audit.service.js';
+import { saveEndpoint, sendTestWebhook, serializeEndpoint } from '../services/webhook.service.js';
+import { assertPlanLimit } from '../services/usage.service.js';
+import { badRequest, forbidden, notFound } from '../utils/errors.js';
+
+const { z } = v;
+const id = v.idParam;
+const child = (name) => id.extend({ [name]: z.string().max(64) });
+const tag = 'Projects';
+
+const serializeRule = (r) => ({
+  id: r.publicId, name: r.name, enabled: r.enabled, metric: r.metric, operation: r.operation, resource: r.resource || null, field: r.field || null,
+  threshold: r.threshold, windowSeconds: r.windowSeconds, perActor: r.perActor, severity: r.severity,
+});
+const serializeIntegration = (i) => ({
+  resource: i.resource, label: i.label || i.resource, capabilities: i.capabilities, source: i.source, enabled: i.enabled, lastSyncedAt: i.lastSyncedAt || null,
+});
+const cleanRule = (body) => ({ ...body, resource: body.resource || undefined, field: body.field || undefined });
+
+async function requireOrganization(auth, orgId, { ownerOnly = false } = {}) {
+  const organization = await Organization.findOne({ publicId: orgId, deletedAt: null });
+  const role = organization && await organizationRole(auth.user._id, organization._id);
+  if (!role) throw notFound('Organization');
+  if (ownerOnly && role !== 'owner') throw forbidden('Only the organization owner can do this');
+  return { organization, role };
+}
+
+export const projectRoutes = [
+  {
+    method: 'get', path: '/projects', auth: 'user', tag, summary: 'Projects you can access',
+    handler: async ({ auth }) => (await accessibleProjects(auth.user._id)).map(({ project, role }) => projects.serializeProject(project, role)),
+  },
+  {
+    method: 'post', path: '/projects', auth: 'user', tag, status: 201, summary: 'Create a project with its first API key',
+    description: 'The secret key is returned once, in this response.', body: v.projectCreate,
+    handler: ({ auth, body, req }) => projects.createProject(auth, body, req),
+  },
+  {
+    method: 'get', path: '/projects/:id', auth: 'user', tag, summary: 'One project with its statistics', params: id,
+    handler: async ({ auth, params }) => {
+      const { project, role } = await requireProject(auth, params.id, 'project:read');
+      const [stats, organization] = await Promise.all([projects.projectStats(project), projects.projectOrganization(project)]);
+      return { ...projects.serializeProject(project, role), stats, organization };
+    },
+  },
+  {
+    method: 'patch', path: '/projects/:id', auth: 'user', tag, summary: 'Update a project and its settings', params: id, body: v.projectUpdate,
+    handler: async ({ auth, params, body, req }) => {
+      const { project, role } = await requireProject(auth, params.id, 'project:manage');
+      return projects.serializeProject(await projects.updateProject(project, body, { auth, req }), role);
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id', auth: 'user', tag, summary: 'Delete a project', params: id,
+    description: 'Access ends immediately. Stored history is removed permanently after 30 days.',
+    body: z.object({ confirmName: z.string().max(80) }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      if (body.confirmName !== project.name) throw badRequest('CONFIRMATION_MISMATCH', 'Type the project name exactly to confirm');
+      await projects.deleteProject(project, { auth, req });
+    },
+  },
+  {
+    method: 'get', path: '/projects/:id/audit', auth: 'user', tag, summary: 'Administrative activity in a project', params: id, query: z.object(v.paging),
+    handler: async ({ auth, params, query }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const filter = { project: project._id, category: { $ne: 'admin' } };
+      const [rows, total] = await Promise.all([
+        AuditLog.find(filter).sort({ createdAt: -1 }).skip((query.page - 1) * query.limit).limit(query.limit).lean(), AuditLog.countDocuments(filter),
+      ]);
+      return reply(rows.map((r) => ({ action: r.action, actor: r.actor?.label || null, target: r.target || null, details: r.details || null, createdAt: r.createdAt })), { ...query, total });
+    },
+  },
+
+  // Credentials
+  {
+    method: 'get', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', summary: 'API keys of a project', params: id,
+    handler: async ({ auth, params }) => {
+      const { project } = await requireProject(auth, params.id, 'credential:manage');
+      return (await ApiCredential.find({ project: project._id }).sort({ createdAt: -1 })).map(projects.serializeCredential);
+    },
+  },
+  {
+    method: 'post', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', status: 201, summary: 'Create an API key', params: id,
+    description: 'The secret key is returned once, in this response.',
+    body: z.object({ name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish() }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'credential:manage');
+      const expiresAt = body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400_000) : undefined;
+      return projects.addCredential(project, { name: body.name, expiresAt }, { auth, req });
+    },
+  },
+  {
+    method: 'post', path: '/projects/:id/credentials/rotate', auth: 'user', tag: 'Credentials', status: 201, summary: 'Replace an API key', params: id,
+    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately.',
+    body: z.object({ credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0) }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'credential:manage');
+      return projects.rotateCredential(project, body, { auth, req });
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id/credentials/:credentialId', auth: 'user', tag: 'Credentials', summary: 'Revoke an API key', params: child('credentialId'),
+    handler: async ({ auth, params, req }) => {
+      const { project } = await requireProject(auth, params.id, 'credential:manage');
+      return projects.revokeCredential(project, params.credentialId, { auth, req });
+    },
+  },
+
+  // Integrations and webhooks
+  {
+    method: 'get', path: '/projects/:id/integrations', auth: 'user', tag: 'Integrations', summary: 'Restore handlers and webhook of a project', params: id,
+    handler: async ({ auth, params }) => {
+      const { project } = await requireProject(auth, params.id, 'project:read');
+      const [integrations, endpoint] = await Promise.all([
+        Integration.find({ project: project._id }).sort({ resource: 1 }).lean(), WebhookEndpoint.findOne({ project: project._id }).lean(),
+      ]);
+      return { integrationType: project.integrationType, resources: integrations.map(serializeIntegration), webhook: serializeEndpoint(endpoint), lastRestorePollAt: project.connection?.lastRestorePollAt || null };
+    },
+  },
+  {
+    method: 'put', path: '/projects/:id/integrations/:resource', auth: 'user', tag: 'Integrations', summary: 'Register or change a restore handler by hand', params: id.extend({ resource: z.string().trim().min(1).max(100) }),
+    description: 'Applications that use the SDK register their handlers themselves.',
+    body: z.object({ label: v.trimmed(100).optional(), enabled: z.boolean().optional(), recreate: z.boolean().optional() }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const set = { ...(body.label ? { label: body.label } : {}), ...(body.enabled !== undefined ? { enabled: body.enabled } : {}), ...(body.recreate !== undefined ? { 'capabilities.recreate': body.recreate } : {}) };
+      const saved = await Integration.findOneAndUpdate(
+        { project: project._id, resource: params.resource }, { $set: set, $setOnInsert: { source: 'dashboard' } }, { upsert: true, returnDocument: 'after' },
+      );
+      await audit({ action: 'integration.saved', auth, project: project._id, target: params.resource, req });
+      return serializeIntegration(saved);
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id/integrations/:resource', auth: 'user', tag: 'Integrations', summary: 'Remove a restore handler', params: id.extend({ resource: z.string().max(100) }),
+    handler: async ({ auth, params, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const { deletedCount } = await Integration.deleteOne({ project: project._id, resource: params.resource });
+      if (!deletedCount) throw notFound('Integration');
+      await audit({ action: 'integration.removed', auth, project: project._id, target: params.resource, req });
+    },
+  },
+  {
+    method: 'put', path: '/projects/:id/webhook', auth: 'user', tag: 'Integrations', summary: 'Set the webhook URL', params: id,
+    description: 'The signing secret is returned once: when the webhook is created, or when `rotateSecret` is true.',
+    body: z.object({ url: z.string().trim().max(2000).optional(), enabled: z.boolean().optional(), rotateSecret: z.boolean().default(false) }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const { endpoint, secret } = await saveEndpoint(project, body);
+      await audit({ category: body.rotateSecret ? 'security' : 'activity', action: body.rotateSecret ? 'webhook.secret_rotated' : 'webhook.saved', auth, project: project._id, target: endpoint.publicId, req });
+      return { webhook: serializeEndpoint(endpoint), secret };
+    },
+  },
+  {
+    method: 'post', path: '/projects/:id/webhook/test', auth: 'user', tag: 'Integrations', summary: 'Send a signed test webhook', params: id,
+    handler: async ({ auth, params }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      return sendTestWebhook(project);
+    },
+  },
+  {
+    method: 'get', path: '/projects/:id/webhook/deliveries', auth: 'user', tag: 'Integrations', summary: 'Webhook delivery log', params: id, query: z.object(v.paging),
+    handler: async ({ auth, params, query }) => {
+      const { project } = await requireProject(auth, params.id, 'project:read');
+      const filter = { project: project._id };
+      const [rows, total] = await Promise.all([
+        WebhookDelivery.find(filter).sort({ createdAt: -1 }).skip((query.page - 1) * query.limit).limit(query.limit).populate('recovery', 'publicId').lean(), WebhookDelivery.countDocuments(filter),
+      ]);
+      return reply(rows.map((d) => ({ id: d.publicId, type: d.type, attempt: d.attempt, ok: d.ok, httpStatus: d.httpStatus || null, durationMs: d.durationMs, error: d.error || null, recoveryId: d.recovery?.publicId || null, createdAt: d.createdAt })), { ...query, total });
+    },
+  },
+
+  // Detection rules
+  {
+    method: 'get', path: '/projects/:id/rules', auth: 'user', tag: 'Detection', summary: 'Detection rules of a project', params: id,
+    handler: async ({ auth, params }) => {
+      const { project } = await requireProject(auth, params.id, 'project:read');
+      return (await DetectionRule.find({ project: project._id }).sort({ createdAt: 1 })).map(serializeRule);
+    },
+  },
+  {
+    method: 'post', path: '/projects/:id/rules', auth: 'user', tag: 'Detection', status: 201, summary: 'Create a detection rule', params: id, body: v.rule,
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      await assertPlanLimit(project.organization, 'detectionRules', await DetectionRule.countDocuments({ project: project._id }), 'detection rules per project');
+      const created = await DetectionRule.create({ ...cleanRule(body), project: project._id });
+      await audit({ action: 'rule.created', auth, project: project._id, target: created.publicId, req });
+      return serializeRule(created);
+    },
+  },
+  {
+    method: 'put', path: '/projects/:id/rules/:ruleId', auth: 'user', tag: 'Detection', summary: 'Change a detection rule', params: child('ruleId'), body: v.rule,
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const { resource, field, ...rest } = body;
+      const updated = await DetectionRule.findOneAndUpdate({ publicId: params.ruleId, project: project._id }, {
+        $set: { ...rest, ...(resource ? { resource } : {}), ...(field ? { field } : {}) },
+        $unset: { ...(resource ? {} : { resource: '' }), ...(field ? {} : { field: '' }) },
+      }, { returnDocument: 'after' });
+      if (!updated) throw notFound('Detection rule');
+      await audit({ action: 'rule.updated', auth, project: project._id, target: updated.publicId, req });
+      return serializeRule(updated);
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id/rules/:ruleId', auth: 'user', tag: 'Detection', summary: 'Delete a detection rule', params: child('ruleId'),
+    handler: async ({ auth, params, req }) => {
+      const { project } = await requireProject(auth, params.id, 'project:manage');
+      const { deletedCount } = await DetectionRule.deleteOne({ publicId: params.ruleId, project: project._id });
+      if (!deletedCount) throw notFound('Detection rule');
+      await audit({ action: 'rule.deleted', auth, project: project._id, target: params.ruleId, req });
+    },
+  },
+
+  // Team
+  {
+    method: 'get', path: '/projects/:id/members', auth: 'user', tag: 'Team', summary: 'People with access to a project', params: id,
+    handler: async ({ auth, params }) => {
+      const { project, role } = await requireProject(auth, params.id, 'project:read');
+      return team.getTeam(project, { includeInvitations: role === 'owner' });
+    },
+  },
+  {
+    method: 'post', path: '/projects/:id/members', auth: 'user', tag: 'Team', status: 201, summary: 'Invite someone to a project', params: id,
+    body: z.object({ email: v.email, role: z.enum(['owner', 'member', 'viewer']) }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'team:manage');
+      return team.invite({ auth, organization: await Organization.findById(project.organization), project, ...body, req });
+    },
+  },
+  {
+    method: 'patch', path: '/projects/:id/members/:userId', auth: 'user', tag: 'Team', summary: 'Change a member\'s role', params: child('userId'),
+    body: z.object({ role: z.enum(['owner', 'member', 'viewer']) }),
+    handler: async ({ auth, params, body, req }) => {
+      const { project } = await requireProject(auth, params.id, 'team:manage');
+      await team.changeMemberRole({ auth, project, userId: params.userId, role: body.role, req });
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id/members/:userId', auth: 'user', tag: 'Team', summary: 'Remove a member, or leave a project', params: child('userId'),
+    handler: async ({ auth, params, req }) => {
+      const leaving = params.userId === auth.user.publicId;
+      const { project } = await requireProject(auth, params.id, leaving ? 'project:read' : 'team:manage');
+      await team.removeMember({ auth, project, userId: params.userId, req });
+    },
+  },
+  {
+    method: 'delete', path: '/projects/:id/invitations/:invitationId', auth: 'user', tag: 'Team', summary: 'Cancel a project invitation', params: child('invitationId'),
+    handler: async ({ auth, params }) => {
+      const { project } = await requireProject(auth, params.id, 'team:manage');
+      await team.cancelInvitation({ project: project._id }, params.invitationId);
+    },
+  },
+  {
+    method: 'post', path: '/invitations/accept', auth: 'user', tag: 'Team', summary: 'Accept an invitation',
+    body: z.object({ token: z.string().min(20).max(200) }), handler: ({ auth, body, req }) => team.acceptInvitation(auth, body.token, req),
+  },
+
+  // Organizations
+  {
+    method: 'get', path: '/organizations', auth: 'user', tag: 'Team', summary: 'Organizations you own or administer',
+    handler: async ({ auth }) => (await administeredOrganizations(auth.user._id)).map((o) => ({ id: o.publicId, name: o.name, role: String(o.owner) === String(auth.user._id) ? 'owner' : 'admin' })),
+  },
+  {
+    method: 'patch', path: '/organizations/:id', auth: 'user', tag: 'Team', summary: 'Rename an organization', params: id, body: z.object({ name: v.trimmed(100) }),
+    handler: async ({ auth, params, body }) => {
+      const { organization, role } = await requireOrganization(auth, params.id);
+      await Organization.updateOne({ _id: organization._id }, { name: body.name });
+      return { id: organization.publicId, name: body.name, role };
+    },
+  },
+  {
+    method: 'get', path: '/organizations/:id/members', auth: 'user', tag: 'Team', summary: 'Organization administrators', params: id,
+    handler: async ({ auth, params }) => team.getOrganizationTeam((await requireOrganization(auth, params.id)).organization),
+  },
+  {
+    method: 'post', path: '/organizations/:id/members', auth: 'user', tag: 'Team', status: 201, summary: 'Invite an organization administrator', params: id, body: z.object({ email: v.email }),
+    handler: async ({ auth, params, body, req }) => {
+      const { organization } = await requireOrganization(auth, params.id, { ownerOnly: true });
+      return team.invite({ auth, organization, email: body.email, role: 'org_admin', req });
+    },
+  },
+  {
+    method: 'delete', path: '/organizations/:id/members/:userId', auth: 'user', tag: 'Team', summary: 'Remove an organization administrator', params: child('userId'),
+    handler: async ({ auth, params, req }) => {
+      const { organization } = await requireOrganization(auth, params.id, { ownerOnly: params.userId !== auth.user.publicId });
+      await team.removeOrganizationAdmin({ auth, organization, userId: params.userId, req });
+    },
+  },
+  {
+    method: 'delete', path: '/organizations/:id/invitations/:invitationId', auth: 'user', tag: 'Team', summary: 'Cancel an administrator invitation', params: child('invitationId'),
+    handler: async ({ auth, params }) => {
+      const { organization } = await requireOrganization(auth, params.id, { ownerOnly: true });
+      await team.cancelInvitation({ organization: organization._id, role: 'org_admin' }, params.invitationId);
+    },
+  },
+];
+
+export { requireOrganization };

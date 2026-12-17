@@ -1,0 +1,109 @@
+import { define, publicIdField, ref } from './helpers.js';
+
+export const Project = define('Project', {
+  publicId: publicIdField('project'),
+  organization: ref('Organization', { required: true, index: true }),
+  createdBy: ref('User', { required: true }),
+  name: { type: String, required: true, trim: true, maxlength: 80 },
+  description: { type: String, trim: true, maxlength: 500, default: '' },
+  environment: { type: String, enum: ['development', 'staging', 'production'], required: true },
+  /** sdk: the customer's worker asks for restores. webhook: UNDO calls the customer's URL. */
+  integrationType: { type: String, enum: ['sdk', 'webhook'], required: true },
+  status: { type: String, enum: ['active', 'suspended'], default: 'active' },
+  connection: { firstSeenAt: Date, lastSeenAt: Date, lastEventAt: Date, lastRestorePollAt: Date },
+  settings: {
+    retentionDays: { type: Number, required: true, min: 1 },
+    excludedFields: { type: [String], default: [] },
+    recovery: {
+      /** Who may approve: owners only, any member, or someone other than the requester. */
+      approval: { type: String, enum: ['owner', 'member', 'two_person'], default: 'owner' },
+      /** Off by default. Lets a signed API request approve its own restore. */
+      allowApiApproval: { type: Boolean, default: false },
+    },
+  },
+  isDemo: { type: Boolean, default: false },
+  deletedAt: Date,
+  purgeAfter: Date,
+});
+
+export const ProjectMember = define('ProjectMember', {
+  project: ref('Project', { required: true }),
+  user: ref('User', { required: true, index: true }),
+  role: { type: String, enum: ['owner', 'member', 'viewer'], required: true },
+}, { indexes: [[{ project: 1, user: 1 }, { unique: true }]] });
+
+export const ApiCredential = define('ApiCredential', {
+  publicId: publicIdField('cred'),
+  project: ref('Project', { required: true, index: true }),
+  name: { type: String, required: true, maxlength: 60 },
+  publicKey: { type: String, required: true, unique: true, immutable: true },
+  secretEncrypted: { type: String, required: true, select: false },
+  secretLast4: { type: String, required: true },
+  status: { type: String, enum: ['active', 'revoked'], default: 'active' },
+  expiresAt: Date,
+  lastUsedAt: Date,
+  useCount: { type: Number, default: 0 },
+  createdBy: ref('User'),
+  revokedAt: Date,
+  rotatedFrom: String,
+});
+
+/** Used request nonces. The unique index is what rejects a replay. */
+export const Nonce = define('Nonce', {
+  credential: ref('ApiCredential', { required: true }),
+  nonce: { type: String, required: true },
+  expiresAt: { type: Date, required: true },
+}, { timestamps: false, indexes: [[{ credential: 1, nonce: 1 }, { unique: true }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
+/** One resource type the customer's application can restore. */
+export const Integration = define('Integration', {
+  project: ref('Project', { required: true }),
+  resource: { type: String, required: true },
+  label: String,
+  capabilities: { restoreFields: { type: Boolean, default: true }, recreate: { type: Boolean, default: false } },
+  source: { type: String, enum: ['sdk', 'dashboard'], required: true },
+  enabled: { type: Boolean, default: true },
+  lastSyncedAt: Date,
+}, { indexes: [[{ project: 1, resource: 1 }, { unique: true }]] });
+
+export const WebhookEndpoint = define('WebhookEndpoint', {
+  publicId: publicIdField('whe'),
+  project: ref('Project', { required: true, unique: true }),
+  url: { type: String, required: true, maxlength: 2000 },
+  secretEncrypted: { type: String, required: true, select: false },
+  secretLast4: { type: String, required: true },
+  enabled: { type: Boolean, default: true },
+  verifiedAt: Date,
+  lastDeliveryAt: Date,
+  lastDeliveryOk: Boolean,
+});
+
+/** Delivery log. Holds outcomes only, never the customer data that was sent. */
+export const WebhookDelivery = define('WebhookDelivery', {
+  publicId: publicIdField('dlv'),
+  project: ref('Project', { required: true }),
+  endpoint: ref('WebhookEndpoint', { required: true }),
+  recovery: ref('RecoveryRequest', { index: true }),
+  type: { type: String, enum: ['restore.requested', 'ping'], required: true },
+  attempt: { type: Number, required: true },
+  ok: { type: Boolean, required: true },
+  httpStatus: Number,
+  durationMs: Number,
+  error: String,
+}, { indexes: [[{ project: 1, createdAt: -1 }], [{ createdAt: 1 }, { expireAfterSeconds: 90 * 86400 }]] });
+
+export const DetectionRule = define('DetectionRule', {
+  publicId: publicIdField('rule'),
+  project: ref('Project', { required: true, index: true }),
+  name: { type: String, required: true, maxlength: 120 },
+  enabled: { type: Boolean, default: true },
+  /** count: more than N records. percentage: more than N percent of known live records. */
+  metric: { type: String, enum: ['count', 'percentage'], default: 'count' },
+  operation: { type: String, enum: ['CREATE', 'UPDATE', 'DELETE', 'ANY'], required: true },
+  resource: String,
+  field: String,
+  threshold: { type: Number, required: true, min: 1 },
+  windowSeconds: { type: Number, required: true, min: 10, max: 86400 },
+  perActor: { type: Boolean, default: false },
+  severity: { type: String, enum: ['low', 'medium', 'high', 'critical'], default: 'high' },
+});

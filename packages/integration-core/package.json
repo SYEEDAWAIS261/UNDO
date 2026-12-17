@@ -1,0 +1,13 @@
+{
+  "name": "@undo/integration-core",
+  "version": "1.0.0",
+  "description": "Restore handler registry, Mongoose adapter and transactional outbox for applications connected to UNDO.",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "files": ["src"],
+  "engines": { "node": ">=18" },
+  "license": "UNLICENSED",
+  "dependencies": {
+    "@undo/shared": "^1.0.0"
+  }
+}

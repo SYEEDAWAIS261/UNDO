@@ -1,0 +1,10 @@
+{
+  "name": "@undo/adapter-template",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "main": "undo-adapter.js",
+  "dependencies": {
+    "@undo/sdk": "^1.0.0"
+  }
+}

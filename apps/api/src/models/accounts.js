@@ -1,0 +1,136 @@
+import { define, publicIdField, ref } from './helpers.js';
+
+export const NOTIFICATION_TYPES = [
+  'incident.opened', 'recovery.requested', 'recovery.succeeded', 'recovery.failed',
+  'credential.changed', 'usage.warning', 'project.connection', 'team.invited',
+];
+
+export const User = define('User', {
+  publicId: publicIdField('user'),
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  email: { type: String, required: true, unique: true, lowercase: true, trim: true, maxlength: 254 },
+  passwordHash: { type: String, required: true, select: false },
+  platformRole: { type: String, enum: ['user', 'admin'], default: 'user' },
+  status: { type: String, enum: ['active', 'suspended', 'deleted'], default: 'active' },
+  emailVerifiedAt: Date,
+  termsAcceptedAt: { type: Date, required: true },
+  lastLoginAt: Date,
+  preferences: {
+    timezone: { type: String, default: 'UTC' },
+    /** Opt-outs only: { [type]: { inApp: false, email: false } }. Missing means enabled. */
+    notifications: { type: Object, default: {} },
+  },
+  isDemo: { type: Boolean, default: false },
+});
+
+/** One signed-in device. Refresh tokens rotate on every use; only their hashes are stored. */
+export const Session = define('Session', {
+  publicId: publicIdField('sess'),
+  user: ref('User', { required: true }),
+  tokenHash: { type: String, required: true, unique: true },
+  previousTokenHash: { type: String, index: true, sparse: true },
+  rotatedAt: Date,
+  userAgent: String,
+  ip: String,
+  lastUsedAt: { type: Date, default: Date.now },
+  expiresAt: { type: Date, required: true },
+  revokedAt: Date,
+}, { indexes: [[{ user: 1, revokedAt: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
+/** Single-use links sent by email. */
+export const AuthToken = define('AuthToken', {
+  user: ref('User', { required: true }),
+  purpose: { type: String, enum: ['verify-email', 'reset-password'], required: true },
+  tokenHash: { type: String, required: true, unique: true },
+  expiresAt: { type: Date, required: true },
+}, { indexes: [[{ user: 1, purpose: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
+/** The billing tenant. Every project belongs to exactly one organization. */
+export const Organization = define('Organization', {
+  publicId: publicIdField('org'),
+  name: { type: String, required: true, trim: true, maxlength: 100 },
+  owner: ref('User', { required: true, index: true }),
+  deletedAt: Date,
+});
+
+/** Organization administrators other than the owner. They manage every project in it. */
+export const OrganizationMember = define('OrganizationMember', {
+  organization: ref('Organization', { required: true }),
+  user: ref('User', { required: true, index: true }),
+  role: { type: String, enum: ['admin'], default: 'admin' },
+}, { indexes: [[{ organization: 1, user: 1 }, { unique: true }]] });
+
+export const Invitation = define('Invitation', {
+  publicId: publicIdField('inv'),
+  organization: ref('Organization', { required: true, index: true }),
+  project: ref('Project'),
+  email: { type: String, required: true, lowercase: true, trim: true, index: true },
+  role: { type: String, enum: ['org_admin', 'owner', 'member', 'viewer'], required: true },
+  tokenHash: { type: String, required: true, unique: true },
+  invitedBy: ref('User', { required: true }),
+  expiresAt: { type: Date, required: true },
+}, { indexes: [[{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
+/** Limits of null mean unlimited. A price of null means "contact us". Edited in the admin console. */
+export const Plan = define('Plan', {
+  key: { type: String, required: true, unique: true },
+  name: { type: String, required: true },
+  description: String,
+  price: { amount: Number, currency: { type: String, default: 'USD' }, interval: { type: String, default: 'month' } },
+  limits: {
+    projects: { type: Number, default: null },
+    monthlyEvents: { type: Number, default: null },
+    retentionDays: { type: Number, default: null },
+    membersPerProject: { type: Number, default: null },
+    detectionRules: { type: Number, default: null },
+  },
+  /** Checked on the server by assertPlanFeature(). */
+  capabilities: {
+    bulkRecovery: { type: Boolean, default: false },
+    activityExport: { type: Boolean, default: false },
+    twoPersonApproval: { type: Boolean, default: false },
+  },
+  features: [String],
+  sortOrder: { type: Number, default: 0 },
+  isPublic: { type: Boolean, default: true },
+});
+
+export const Subscription = define('Subscription', {
+  organization: ref('Organization', { required: true, unique: true }),
+  planKey: { type: String, required: true, default: 'free' },
+  status: { type: String, enum: ['active', 'past_due', 'cancelled'], default: 'active' },
+  /** "none" means no payment provider is connected and no money has been taken. */
+  provider: { type: String, default: 'none' },
+  providerRef: String,
+  changedAt: Date,
+});
+
+export const Notification = define('Notification', {
+  publicId: publicIdField('ntf'),
+  user: ref('User', { required: true }),
+  project: ref('Project'),
+  type: { type: String, enum: NOTIFICATION_TYPES, required: true },
+  title: { type: String, required: true },
+  body: String,
+  link: String,
+  readAt: Date,
+  isDemo: { type: Boolean, default: false },
+}, { indexes: [[{ user: 1, createdAt: -1 }], [{ user: 1, readAt: 1 }], [{ createdAt: 1 }, { expireAfterSeconds: 180 * 86400 }]] });
+
+/** Every email, with what really happened to it. NOT_SENT means no SMTP server is configured. */
+export const EmailMessage = define('EmailMessage', {
+  to: { type: String, required: true, index: true },
+  subject: { type: String, required: true },
+  text: String,
+  status: { type: String, enum: ['QUEUED', 'SENT', 'FAILED', 'NOT_SENT'], default: 'QUEUED' },
+  error: String,
+  sentAt: Date,
+}, { indexes: [[{ createdAt: 1 }, { expireAfterSeconds: 14 * 86400 }]] });
+
+export const ContactMessage = define('ContactMessage', {
+  name: { type: String, required: true },
+  email: { type: String, required: true },
+  topic: String,
+  message: { type: String, required: true },
+  handledAt: Date,
+});

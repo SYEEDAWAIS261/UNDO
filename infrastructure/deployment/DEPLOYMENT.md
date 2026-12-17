@@ -1,0 +1,68 @@
+# Deployment
+
+The API is a Node.js process, the worker is the same code started with `worker.js`, and the web app is a folder of static files. The only required service is MongoDB as a **replica set** (Atlas, or one node as in the Compose file).
+
+## One server with Docker Compose
+
+1. Create `.env.production` in the project root:
+
+   ```bash
+   APP_URL=https://undo.example.com
+   JWT_SECRET=            # openssl rand -base64 48
+   ENCRYPTION_KEY=        # openssl rand -hex 32
+   SMTP_URL=smtps://user:password@smtp.example.com:465
+   EMAIL_FROM=UNDO <no-reply@example.com>
+   ```
+
+2. Start:
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.production up -d --build
+   ```
+
+3. The web container listens on `127.0.0.1:8080`. Put a reverse proxy with TLS in front of it (Caddy, nginx, Traefik or a load balancer) and forward `X-Forwarded-For` and `X-Forwarded-Proto`.
+
+4. Register your own account in the web app, then make it an administrator:
+
+   ```bash
+   docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.production exec api node apps/api/src/scripts/create-admin.js you@example.com
+   ```
+
+## Separate hosting
+
+| Part | How |
+| --- | --- |
+| API | `npm ci --omit=dev`, then `node apps/api/src/server.js` with `NODE_ENV=production`. Health checks: `/health/live`, `/health/ready` |
+| Worker | `node apps/api/src/worker.js`. Set `WORKER_INLINE=false` for the API. Several workers may run |
+| Web | `npm run build`, then serve `apps/web/dist`. Unknown paths must return `index.html` |
+
+Serve the web app and `/api` from the **same domain**. The refresh cookie is limited to it (`SameSite=Lax`). The web app expects the API under `/api/v1`.
+
+## Before you go live
+
+- [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
+- [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits.
+- [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**. Without it, every stored API and webhook secret is unusable.
+- [ ] `ALLOW_PRIVATE_WEBHOOKS` is not set.
+- [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
+- [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
+- [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.
+- [ ] Prices and limits are right in **Platform administration → Plans**. No payment provider is connected.
+
+## Operation
+
+**Indexes** are created when the API starts. For a large existing database run `npm run indexes -w @undo/api` before the release.
+
+**Scaling.** The API keeps no state except rate-limit counters, which are counted per process. With several instances, limit at the load balancer too, or give `middleware/limits.js` a shared store. Jobs are claimed atomically, so workers can be added freely.
+
+**Growth.** Events are the largest collection. Retention removes old ones every 6 hours, and `ARCHIVE_DIR` keeps compressed copies. All event indexes start with `project`, which is also the natural shard key.
+
+**Monitoring.** `/health/ready` reports the database. **Platform administration** shows failed and overdue jobs. Logs are JSON lines without request bodies.
+
+**Changing `JWT_SECRET`** invalidates access tokens. People stay signed in, because their browser gets a new one.
+
+**Changing `ENCRYPTION_KEY`** is not supported in place. Customers would have to rotate their keys.
+
+## Connecting payments
+
+Billing has no provider. To add one: create the checkout in `POST /billing/plan` (`apps/api/src/routes/account.routes.js`), change the subscription only after a **verified webhook** from the provider, and store the provider's ID in `Subscription.providerRef`. Limits are already enforced from the plan.
