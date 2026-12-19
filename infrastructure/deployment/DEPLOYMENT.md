@@ -73,9 +73,10 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 1. Back up the database, and keep the old key.
 2. Create a new key with `openssl rand -hex 32`.
-3. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old one. Restart the API and the worker. New secrets now use the new key; old ones are still read.
+3. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old one. Restart **every** API and worker process. New secrets now use the new key; old ones are still read. A process still running with the old settings would keep creating secrets under the old key, so check that none is left.
 4. Run `npm run keys:rotate` to see what is left, then `npm run keys:rotate -- --apply`. It can be stopped and run again at any time. It prints counts and record ids, never a secret or a key.
-5. When `npm run keys:rotate` ends with exit code 0 and reports that every secret uses the current key, remove the old key from `ENCRYPTION_PREVIOUS_KEYS` and restart.
+5. Run `npm run keys:rotate` once more, just before removing the old key. Only when it ends with exit code 0 and reports that every secret uses the current key, remove the old key from `ENCRYPTION_PREVIOUS_KEYS` and restart every process.
+6. Keep the old key in your secret manager, not in the configuration, for as long as you keep database backups made before step 4. A restored older backup needs it: add it back to `ENCRYPTION_PREVIOUS_KEYS` and run step 4 again.
 
 If the API logs that stored secrets cannot be decrypted, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists.
 

@@ -52,7 +52,8 @@ try {
       : 'Every secret uses the current key. Previous keys can now be removed from ENCRYPTION_PREVIOUS_KEYS.');
   }
 } catch (error) {
-  console.error(`The command failed: ${error.message}`);
+  // A database address can contain a password. It is never printed.
+  console.error(`The command failed: ${String(error.message).replace(/(mongodb(\+srv)?:\/\/)[^@/\s]*@/gi, '$1***@')}`);
   process.exitCode = 1;
 } finally {
   await disconnectDatabase().catch(() => {});

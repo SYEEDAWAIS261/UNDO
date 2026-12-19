@@ -28,6 +28,16 @@ const emptyCounts = () => ({ total: 0, current: 0, reencrypted: 0, remaining: 0,
 export const secretKeyStatus = ({ ring = defaultRing } = {}) => rotateSecrets({ ring, apply: false });
 
 /**
+ * Number of stored secrets not in the current key's format: one count per store, done inside the
+ * database, so it costs no data transfer and no decryption however many secrets exist.
+ */
+export async function secretsNotUnderCurrentKey({ ring = defaultRing } = {}) {
+  const prefix = new RegExp(`^v2\\.${ring.currentKeyId}\\.`);
+  const counts = await Promise.all(SECRET_STORES.map((s) => s.model.countDocuments({ secretEncrypted: { $not: prefix } })));
+  return counts.reduce((a, b) => a + b, 0);
+}
+
+/**
  * @param {object} options
  * @param {boolean} options.apply false reports only
  * @param {'current'|'legacy'} options.target 'legacy' writes the format of versions before key
@@ -77,7 +87,8 @@ export async function rotateSecrets({ ring = defaultRing, apply = false, target 
         if (!modifiedCount) { counts.changedMeanwhile += 1; continue; }
 
         const stored = await store.model.findById(doc._id).select('+secretEncrypted').lean();
-        if (stored?.secretEncrypted === next && ring.decrypt(stored.secretEncrypted, context) === plain) {
+        if (stored?.secretEncrypted !== next) { counts.changedMeanwhile += 1; continue; } // replaced right after our write: a later run checks it
+        if (ring.decrypt(stored.secretEncrypted, context) === plain) {
           counts.reencrypted += 1;
           written += 1;
         } else {

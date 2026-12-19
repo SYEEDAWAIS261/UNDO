@@ -6,7 +6,7 @@ import express from 'express';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { ApiCredential, AuditLog, WebhookEndpoint } from '../../apps/api/src/models/index.js';
 import { SecretError, createKeyRing, keyIdOf } from '../../apps/api/src/utils/crypto.js';
-import { rotateSecrets, secretKeyStatus } from '../../apps/api/src/services/secret-rotation.service.js';
+import { rotateSecrets, secretKeyStatus, secretsNotUnderCurrentKey } from '../../apps/api/src/services/secret-rotation.service.js';
 import { PASSWORD, createAccount, createClient, createProject, startApi, waitFor } from './harness.js';
 
 const K1 = '11'.repeat(32); // the key the test API runs with (tests/vitest.api.config.js)
@@ -134,6 +134,8 @@ describe('rotating the encryption key', () => {
     expect(third).toMatchObject({ reencrypted: 0, remaining: 0, complete: true });
     expect(third.stores.apiCredentials.current + third.stores.webhookEndpoints.current).toBe(4);
 
+    expect(await secretsNotUnderCurrentKey({ ring })).toBe(0);
+    expect(await secretsNotUnderCurrentKey({ ring: createKeyRing({ current: K1 }) })).toBe(4);
     for (const { id, value } of await stored()) {
       expect(value.startsWith(`v2.${ring.currentKeyId}.`)).toBe(true);
       expect(ring.decrypt(value, id)).toBe(secrets[id]);
@@ -165,6 +167,25 @@ describe('rotating the encryption key', () => {
       ApiCredential.updateOne = original;
     }
     expect((await ApiCredential.findById(target._id).select('+secretEncrypted').lean()).secretEncrypted).toBe(replacement);
+    // Replaced right after the re-encrypted value was written: counted for a later run, not as done.
+    const [other] = await WebhookEndpoint.find().select('+secretEncrypted').lean();
+    await WebhookEndpoint.updateOne({ _id: other._id }, { $set: { secretEncrypted: createKeyRing({ current: K2 }).encrypt(secrets[other.publicId], other.publicId) } });
+    const late = ring.encrypt('rotated-right-after', other.publicId);
+    const originalHook = WebhookEndpoint.updateOne.bind(WebhookEndpoint);
+    WebhookEndpoint.updateOne = async (filter, update) => {
+      const result = await originalHook(filter, update);
+      if (String(filter._id) === String(other._id)) await originalHook({ _id: other._id }, { $set: { secretEncrypted: late } });
+      return result;
+    };
+    try {
+      const report = await rotateSecrets({ ring, apply: true });
+      expect(report.stores.webhookEndpoints).toMatchObject({ changedMeanwhile: 1, reencrypted: 0, failed: 0 });
+    } finally {
+      WebhookEndpoint.updateOne = originalHook;
+    }
+    expect((await WebhookEndpoint.findById(other._id).select('+secretEncrypted').lean()).secretEncrypted).toBe(late);
+    await WebhookEndpoint.updateOne({ _id: other._id }, { $set: { secretEncrypted: createKeyRing({ current: K2 }).encrypt(secrets[other.publicId], other.publicId) } });
+
     // Back to the state of the previous test: every secret under K2.
     const k2 = createKeyRing({ current: K2, previous: [K3] });
     expect(await rotateSecrets({ ring: k2, apply: true })).toMatchObject({ failed: 0 });
