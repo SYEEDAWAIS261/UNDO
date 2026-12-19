@@ -11,6 +11,7 @@
     "seed": "node src/scripts/seed.js",
     "indexes": "node src/scripts/create-indexes.js",
     "admin:create": "node src/scripts/create-admin.js",
+    "keys:rotate": "node src/scripts/rotate-secrets.js",
     "openapi": "node src/scripts/write-openapi.js"
   },
   "dependencies": {

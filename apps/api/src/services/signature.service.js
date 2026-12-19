@@ -1,7 +1,7 @@
 import shared from '@undo/shared';
 import { ApiCredential, Nonce, Project } from '../models/index.js';
-import { decryptSecret } from '../utils/crypto.js';
-import { forbidden, unauthorized } from '../utils/errors.js';
+import { SecretError, decryptSecret } from '../utils/crypto.js';
+import { AppError, forbidden, unauthorized } from '../utils/errors.js';
 import { logger } from '../config/logger.js';
 import { audit } from './audit.service.js';
 import { recordApiRequest } from './usage.service.js';
@@ -29,8 +29,17 @@ export async function authenticateCredential(req) {
 
   const credential = await ApiCredential.findOne({ publicKey }).select('+secretEncrypted');
   if (!credential) throw unauthorized('The API key is not valid', 'INVALID_CREDENTIALS');
+  let secret;
+  try {
+    secret = decryptSecret(credential.secretEncrypted, credential.publicId);
+  } catch (error) {
+    if (!(error instanceof SecretError)) throw error;
+    // A configuration fault on UNDO's side, such as a removed encryption key. Not the caller's fault.
+    logger.error({ credential: credential.publicId, code: error.code }, `Stored API secret cannot be read: ${error.message}. Add the missing key to ENCRYPTION_PREVIOUS_KEYS`);
+    throw new AppError(503, 'SECRET_UNAVAILABLE', 'This API key cannot be checked at the moment. Try again later');
+  }
   const valid = verifyRequestSignature({
-    secret: decryptSecret(credential.secretEncrypted, credential.publicId),
+    secret,
     method: req.method, path: req.originalUrl, timestamp, nonce, body: req.rawBody ?? '', signature,
   });
   if (!valid) {

@@ -109,7 +109,7 @@ Defects 38 and 39 have regression tests. The paths in 40 were confirmed by a run
 - **Rate limits** are counted per API process.
 - **Private fields** are recognized by name, not by content.
 - **Plan limits** for members and detection rules could in theory be passed by simultaneous requests.
-- **`ENCRYPTION_KEY`** cannot be changed without customers creating new keys.
+- **`ENCRYPTION_KEY`** cannot be changed without customers creating new keys. *Resolved on 19 December 2026 by Phase 1, step A: see "Changing `ENCRYPTION_KEY`" in the deployment guide.*
 - **Restores** do not bring back files or sent emails, and do not recalculate fields that depend on others.
 - **Privacy policy and terms** are drafts for a lawyer.
 - `npm audit` without `--omit=dev` shows two critical advisories. They are in Mongoose 6 to 8, which are installed only to test the adapter. Nothing that runs in production uses them.

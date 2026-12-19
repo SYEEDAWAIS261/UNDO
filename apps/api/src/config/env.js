@@ -8,6 +8,10 @@ export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const envFile = path.join(ROOT_DIR, '.env');
 if (process.env.NODE_ENV !== 'test' && existsSync(envFile)) process.loadEnvFile(envFile);
 
+function splitKeys(list) {
+  return (list || '').split(',').map((k) => k.trim()).filter(Boolean);
+}
+
 const bool = (fallback) => z.enum(['true', 'false']).default(String(fallback)).transform((v) => v === 'true');
 const int = (fallback) => z.coerce.number().int().positive().default(fallback);
 
@@ -19,6 +23,8 @@ const schema = z.object({
   CORS_ORIGINS: z.string().optional(),
   JWT_SECRET: z.string().min(32, 'must be at least 32 characters. Run "npm run setup"'),
   ENCRYPTION_KEY: z.string().regex(/^[0-9a-f]{64}$/i, 'must be 64 hex characters (32 bytes). Run "npm run setup"'),
+  /** Keys used before ENCRYPTION_KEY, comma-separated. Only read, never used for new secrets. */
+  ENCRYPTION_PREVIOUS_KEYS: z.string().optional(),
   ACCESS_TOKEN_MINUTES: int(15),
   REFRESH_TOKEN_DAYS: int(30),
   SMTP_URL: z.string().optional(),
@@ -33,8 +39,13 @@ const schema = z.object({
   MAX_EVENT_BYTES: int(256 * 1024),
   ARCHIVE_DIR: z.string().optional(),
 }).superRefine((e, ctx) => {
-  if (e.NODE_ENV !== 'production') return;
   const fail = (field, message) => ctx.addIssue({ code: 'custom', path: [field], message });
+  const previous = splitKeys(e.ENCRYPTION_PREVIOUS_KEYS);
+  // The messages never repeat a key.
+  if (previous.some((k) => !/^[0-9a-f]{64}$/i.test(k))) fail('ENCRYPTION_PREVIOUS_KEYS', 'each key must be 64 hex characters, separated by commas');
+  else if (new Set(previous.map((k) => k.toLowerCase())).size !== previous.length) fail('ENCRYPTION_PREVIOUS_KEYS', 'lists the same key twice');
+  else if (previous.some((k) => k.toLowerCase() === e.ENCRYPTION_KEY?.toLowerCase())) fail('ENCRYPTION_PREVIOUS_KEYS', 'must not contain the current ENCRYPTION_KEY');
+  if (e.NODE_ENV !== 'production') return;
   // Otherwise a customer could point a webhook at your own internal services.
   if (e.ALLOW_PRIVATE_WEBHOOKS) fail('ALLOW_PRIVATE_WEBHOOKS', 'must not be true in production');
   // Session cookies are marked Secure, so nobody could stay signed in. Browsers exempt localhost.
@@ -58,4 +69,5 @@ export const env = Object.freeze({
   emailConfigured: Boolean(e.SMTP_URL),
   /** The development outbox shows unsent emails. It can never be reached in production. */
   devOutbox: e.NODE_ENV !== 'production' && !e.SMTP_URL,
+  encryptionKeys: Object.freeze({ current: e.ENCRYPTION_KEY, previous: Object.freeze(splitKeys(e.ENCRYPTION_PREVIOUS_KEYS)) }),
 });

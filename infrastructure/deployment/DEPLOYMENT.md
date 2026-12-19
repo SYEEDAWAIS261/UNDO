@@ -51,7 +51,7 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 - [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
 - [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits.
-- [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**. Without it, every stored API and webhook secret is unusable.
+- [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API and webhook secrets are unusable.
 - [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
 - [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
 - [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.
@@ -69,7 +69,17 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 **Changing `JWT_SECRET`** invalidates access tokens. People stay signed in, because their browser gets a new one.
 
-**Changing `ENCRYPTION_KEY`** is not supported in place. Customers would have to rotate their keys.
+**Changing `ENCRYPTION_KEY`** does not interrupt anyone. Customers keep their keys and webhook secrets. Each stored secret records which key encrypted it.
+
+1. Back up the database, and keep the old key.
+2. Create a new key with `openssl rand -hex 32`.
+3. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old one. Restart the API and the worker. New secrets now use the new key; old ones are still read.
+4. Run `npm run keys:rotate` to see what is left, then `npm run keys:rotate -- --apply`. It can be stopped and run again at any time. It prints counts and record ids, never a secret or a key.
+5. When `npm run keys:rotate` ends with exit code 0 and reports that every secret uses the current key, remove the old key from `ENCRYPTION_PREVIOUS_KEYS` and restart.
+
+If the API logs that stored secrets cannot be decrypted, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists.
+
+**Going back to a version from before 19 December 2026.** That version reads only the older format, with one key. First set `ENCRYPTION_KEY` to the key the old version will use, keep any other key in `ENCRYPTION_PREVIOUS_KEYS`, and run `npm run keys:rotate -- --apply --to-legacy`. Then deploy the older version.
 
 ## Connecting payments
 

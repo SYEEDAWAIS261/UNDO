@@ -23,10 +23,14 @@ describe('production refuses to start', () => {
     ['without an encryption key', { ENCRYPTION_KEY: '' }, /ENCRYPTION_KEY/],
     ['with webhooks to private networks allowed', { ALLOW_PRIVATE_WEBHOOKS: 'true' }, /ALLOW_PRIVATE_WEBHOOKS: must not be true in production/],
     ['with an address that is not HTTPS', { APP_URL: 'http://undo.example.com' }, /APP_URL: must use https/],
+    ['with a malformed previous encryption key', { ENCRYPTION_PREVIOUS_KEYS: `${'cd'.repeat(32)},not-a-key` }, /ENCRYPTION_PREVIOUS_KEYS: each key must be 64 hex/],
+    ['with a previous key listed twice', { ENCRYPTION_PREVIOUS_KEYS: `${'cd'.repeat(32)}, ${'CD'.repeat(32)}` }, /ENCRYPTION_PREVIOUS_KEYS: lists the same key twice/],
+    ['with the current key also listed as previous', { ENCRYPTION_PREVIOUS_KEYS: 'ab'.repeat(32) }, /ENCRYPTION_PREVIOUS_KEYS: must not contain the current/],
   ])('%s', async (name, overrides, message) => {
     const { code, output } = await start(overrides);
     expect(code).not.toBe(0);
     expect(output).toMatch(message);
+    for (const key of ['ab'.repeat(32), 'cd'.repeat(32), 'CD'.repeat(32)]) expect(output).not.toContain(key);
   });
 
   it('when the database cannot be reached, and does not print secrets', async () => {

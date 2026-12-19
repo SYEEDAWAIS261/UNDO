@@ -34,6 +34,7 @@
     "verify": "node scripts/verify-lifecycle.js",
     "smoke": "node scripts/smoke-test.js",
     "pack:sdk": "node scripts/pack-sdk.js",
+    "keys:rotate": "npm run keys:rotate -w @undo/api --",
     "openapi": "npm run openapi -w @undo/api"
   },
   "dependencies": {
