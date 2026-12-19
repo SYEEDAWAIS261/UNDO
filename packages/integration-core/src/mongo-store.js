@@ -23,17 +23,29 @@ async function runInTransaction(connection, work) {
 /** Durable record of finished restores, so a repeated delivery is answered without writing twice. */
 function createMongoLedger(connection, { collection = 'undo_restore_ledger' } = {}) {
   const col = () => connection.collection(collection);
+  let indexed;
   return {
     async get(recoveryId) {
       return (await col().findOne({ _id: recoveryId }))?.result || null;
     },
     async save(recoveryId, result) {
+      indexed ||= col().createIndex({ createdAt: 1 }, { expireAfterSeconds: KEEP_LEDGER_SECONDS }).catch(() => { indexed = null; });
+      await indexed;
       await col().updateOne({ _id: recoveryId }, { $setOnInsert: { result, createdAt: new Date() } }, { upsert: true });
     },
   };
 }
 
 const MAX_BACKOFF_MS = 5 * 60 * 1000;
+const KEEP_SENT_SECONDS = 7 * 86400;
+const KEEP_LEDGER_SECONDS = 90 * 86400;
+
+/** Orders items created in the same millisecond by this process. */
+let seq = 0;
+const nextSeq = () => { seq += 1; return seq; };
+
+/** True when sending the same data again can never succeed. Wrong keys or a full plan can be fixed. */
+const isPermanent = (error) => error.code === 'VALIDATION_ERROR' || error.code === 'SERIALIZATION_ERROR' || [400, 413, 422].includes(error.status);
 
 /**
  * Transactional outbox.
@@ -53,47 +65,70 @@ function createMongoOutbox({ connection, undo, collection = 'undo_outbox', logge
       const id = crypto.randomUUID();
       return {
         _id: id, event: { ...event, status: 'COMMITTED', occurredAt: now.toISOString(), idempotencyKey: `outbox:${id}` },
-        status: 'waiting', attempts: 0, nextAttemptAt: now, createdAt: now,
+        status: 'waiting', seq: nextSeq(), attempts: 0, nextAttemptAt: now, createdAt: now,
       };
     });
     if (docs.length) await col().insertMany(docs, { session, ordered: true });
     return docs.map((d) => d._id);
   }
 
+  const finish = (doc, fields) => col().updateOne({ _id: doc._id }, fields);
+
+  /** Kept with its data for inspection. UNDO will never accept it as it is. */
+  async function reject(doc, message) {
+    await finish(doc, { $set: { status: 'rejected', lastError: message, rejectedAt: new Date() } });
+    logger.error?.(`[undo] UNDO rejected outbox item ${doc._id}: ${message}`);
+  }
+
+  async function postpone(doc, message) {
+    const delay = Math.min(1000 * 2 ** doc.attempts, MAX_BACKOFF_MS);
+    await finish(doc, { $inc: { attempts: 1 }, $set: { nextAttemptAt: new Date(Date.now() + delay), lastError: message } });
+    logger.warn?.(`[undo] Outbox delivery failed, will retry: ${message}`);
+  }
+
+  /** Returns the number sent, or null when delivery has to stop and continue later. */
+  async function deliver(docs) {
+    let results;
+    try {
+      results = (await undo.captureBatch(docs.map((d) => d.event), { throwOnError: true })).results;
+    } catch (error) {
+      if (!isPermanent(error)) { await postpone(docs[0], error.message); return null; }
+      // One malformed item fails the whole request. Sent one by one, only that item is set aside.
+      if (docs.length === 1) { await reject(docs[0], error.message); return 0; }
+      let sent = 0;
+      for (const doc of docs) {
+        const count = await deliver([doc]);
+        if (count === null) return null;
+        sent += count;
+      }
+      return sent;
+    }
+    let sent = 0;
+    for (const [i, doc] of docs.entries()) {
+      const result = results[i];
+      if (result?.ok) {
+        await finish(doc, { $set: { status: 'sent', sentAt: new Date(), eventId: result.event?.id }, $unset: { event: '' } });
+        sent += 1;
+      } else if (result?.error?.code === 'CONCURRENT_UPDATE') {
+        await postpone(doc, result.error.message);
+        return null;
+      } else {
+        await reject(doc, result?.error?.message || 'Rejected');
+      }
+    }
+    return sent;
+  }
+
+  /** Strictly oldest first: when the oldest item has to wait, newer ones wait behind it. */
   async function flushOnce() {
     let sent = 0;
     for (;;) {
-      const due = await col().find({ status: 'waiting', nextAttemptAt: { $lte: new Date() } })
-        .sort({ createdAt: 1, _id: 1 }).limit(batchSize).toArray();
-      if (!due.length) return sent;
-      let results;
-      try {
-        results = (await undo.captureBatch(due.map((d) => d.event), { throwOnError: true })).results;
-      } catch (error) {
-        // Nothing was confirmed, so every item is retried. Idempotency keys make that safe.
-        await Promise.all(due.map((d) => reschedule(d, error.message)));
-        logger.warn?.(`[undo] Outbox delivery failed, will retry: ${error.message}`);
-        return sent;
-      }
-      for (const [i, doc] of due.entries()) {
-        const result = results[i];
-        if (result?.ok) {
-          await col().updateOne({ _id: doc._id }, { $set: { status: 'sent', sentAt: new Date(), eventId: result.event?.id }, $unset: { event: '' } });
-          sent += 1;
-        } else {
-          // UNDO rejected this item permanently. It is kept with its data for inspection.
-          await col().updateOne({ _id: doc._id }, { $set: { status: 'rejected', lastError: result?.error?.message || 'Rejected' } });
-          logger.error?.(`[undo] UNDO rejected outbox item ${doc._id}: ${result?.error?.message}`);
-        }
-      }
+      const docs = await col().find({ status: 'waiting' }).sort({ createdAt: 1, seq: 1 }).limit(batchSize).toArray();
+      if (!docs.length || docs[0].nextAttemptAt > new Date()) return sent;
+      const count = await deliver(docs);
+      if (count === null) return sent;
+      sent += count;
     }
-  }
-
-  function reschedule(doc, message) {
-    const delay = Math.min(1000 * 2 ** doc.attempts, MAX_BACKOFF_MS);
-    return col().updateOne({ _id: doc._id }, {
-      $inc: { attempts: 1 }, $set: { nextAttemptAt: new Date(Date.now() + delay), lastError: message },
-    });
   }
 
   /** Delivers everything that is due. Concurrent calls share one run. */
@@ -114,7 +149,11 @@ function createMongoOutbox({ connection, undo, collection = 'undo_outbox', logge
       const rows = await col().aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]).toArray();
       return { waiting: 0, sent: 0, rejected: 0, ...Object.fromEntries(rows.map((r) => [r._id, r.count])) };
     },
-    createIndexes: () => col().createIndex({ status: 1, nextAttemptAt: 1, createdAt: 1 }),
+    async createIndexes() {
+      await col().createIndex({ status: 1, createdAt: 1, seq: 1 });
+      // Delivered items are only kept for a week, so the collection does not grow forever.
+      await col().createIndex({ sentAt: 1 }, { expireAfterSeconds: KEEP_SENT_SECONDS });
+    },
   };
 }
 

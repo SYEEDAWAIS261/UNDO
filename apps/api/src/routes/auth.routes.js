@@ -99,6 +99,6 @@ export const authRoutes = [
     method: 'post', path: '/me/delete', auth: 'user', tag, limiter: authLimiter, summary: 'Delete your account',
     description: 'Also deletes every project in organizations you own.',
     body: z.object({ password: z.string().max(200), confirm: z.string().max(254) }),
-    handler: async ({ auth: who, body, req, res }) => { await auth.deleteAccount(who, body, { req, res }); clearSessionCookie(res); },
+    handler: async ({ auth: who, body, req, res }) => { await auth.deleteAccount(who, body, { req }); clearSessionCookie(res); },
   },
 ];

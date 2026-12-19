@@ -63,7 +63,7 @@ async function storeEvent(project, input, req) {
 
   const known = await getState(key);
   if (before && !isDelete(input.operation)) {
-    if (!known) await saveBaseline({ ...key, redactedFields, resourceLabel: input.resourceLabel, occurredAt: new Date() }, before);
+    if (!known) await saveBaseline({ ...key, redactedFields, resourceLabel: input.resourceLabel, occurredAt: input.occurredAt || new Date() }, before);
     else {
       const drift = findDrift(known.state, before);
       if (drift.length) payload.drift = drift;
@@ -140,9 +140,13 @@ export async function captureBatch(project, inputs, req) {
       }
     }
   };
-  await Promise.all(Array.from({ length: 8 }, worker));
-  const created = results.filter((r) => r.ok && r.event && !r.duplicate);
-  await recordEvents(project, created.length, created.reduce((sum, r) => sum + r.event.sizeBytes, 0));
+  try {
+    await Promise.all(Array.from({ length: 8 }, worker));
+  } finally {
+    // Also after a failure: the client retries, and what was stored then counts as duplicate.
+    const created = results.filter((r) => r?.ok && r.event && !r.duplicate);
+    await recordEvents(project, created.length, created.reduce((sum, r) => sum + r.event.sizeBytes, 0));
+  }
   markSeen(project, { lastEventAt: true }).catch(() => {});
   return results;
 }
@@ -159,8 +163,16 @@ export async function commitEvent(event, outerSession) {
     // Claiming the event first means two concurrent commits cannot both advance the version.
     const claimed = await Event.updateOne({ _id: event._id, status: 'PENDING' }, { $set: { status: 'COMMITTED', committedAt: now, settledAt: now } }, { session });
     if (!claimed.modifiedCount) return Event.findById(event._id).session(session);
-    const version = await applyToState(event, payload, session);
-    const updated = await Event.findOneAndUpdate({ _id: event._id }, { $set: { version } }, { session, returnDocument: 'after' });
+    let applied;
+    try {
+      applied = await applyToState(event, payload, session);
+    } catch (error) {
+      // Without a transaction nothing is rolled back for us. COMMITTED without a version must not stay.
+      if (!session) await Event.updateOne({ _id: event._id, version: null }, { $set: { status: 'PENDING' }, $unset: { committedAt: '', settledAt: '' } });
+      throw error;
+    }
+    const { version, effect, late } = applied;
+    const updated = await Event.findOneAndUpdate({ _id: event._id }, { $set: { version, ...(effect ? { effect: encodePayload(effect) } : {}), ...(late ? { confirmedLate: true } : {}) } }, { session, returnDocument: 'after' });
     return updated;
   };
   if (outerSession) return work(outerSession);
@@ -268,6 +280,7 @@ export function serializeEvent(e, project, { detail = false } = {}) {
     resource: e.resource, resourceId: e.resourceId, resourceLabel: e.resourceLabel || null,
     operation: e.operation, status: e.status, statusReason: e.statusReason || null,
     version: e.version ?? null,
+    confirmedLate: e.confirmedLate || false,
     changedFields: e.changedFields,
     redactedFields: e.redactedFields,
     actor: e.actor ? { id: e.actor.id, type: e.actor.type, name: e.actor.name } : null,

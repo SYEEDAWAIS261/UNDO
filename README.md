@@ -10,10 +10,12 @@
 
 ## Run it locally
 
+**On Windows 11, follow [WINDOWS.md](WINDOWS.md).** It covers requirements, every command, the hands-on check and MongoDB Compass.
+
 You need Node.js 22.12 or newer and Docker (or your own MongoDB 7 replica set).
 
 ```bash
-npm install          # 1. dependencies
+npm ci               # 1. dependencies
 npm run setup        # 2. creates .env with random secrets
 npm run db:up        # 3. starts MongoDB; wait until "docker compose ps" says healthy
 npm run seed         # 4. demo account, example history and keys for the demo store
@@ -52,6 +54,8 @@ No paid service is needed. Without SMTP, emails are kept in the outbox and marke
 | `npm run build` | Production build of the web app in `apps/web/dist` |
 | `npm start` | Runs the API |
 | `npm run pack:sdk` | Packs the SDK into `dist/sdk` for installation elsewhere |
+| `npm run verify` | Runs the whole lifecycle on the running development installation and compares it with MongoDB |
+| `npm run smoke -- https://your-address you@example.com` | Checks a running installation from outside. Needs `UNDO_PASSWORD` |
 | `npm run openapi` | Writes `apps/docs/api/openapi.json` |
 | `npm run admin:create -- you@example.com` | Makes an account a platform administrator |
 
@@ -81,6 +85,7 @@ examples/
   adapter-template/   starting point and checklist for an existing app such as TechnoZ
 infrastructure/       Docker files and deployment guide
 tests/                sdk, api and e2e
+AUDIT.md              engineering audit: test results, defects fixed, open points
 ```
 
 Routes declare their access level, input schema and description as data (`utils/route.js`). The same declaration mounts the endpoint, validates it and documents it, so there is no separate controller layer.
@@ -89,7 +94,7 @@ Routes declare their access level, input schema and description as data (`utils/
 
 **The customer writes, UNDO instructs.** A restore carries the new value and the value that must be there. The Mongoose adapter repeats the expected values in the update filter, so a concurrent write wins and the restore reports a conflict.
 
-**Pending until confirmed.** UNDO accepting a change does not prove that the customer's write succeeded. The outbox saves the write and its history entry in one transaction. Without transactions, events are confirmed after the write, and `reconcile()` settles what a crash left behind.
+**Pending until confirmed.** UNDO accepting a change does not prove that the customer's write succeeded. The outbox saves the write and its history entry in one transaction. If the customer's database has no transactions, events are confirmed after the write, and `reconcile()` settles what a crash left behind.
 
 **One current state, many small events.** Each record has one stored state. Events hold only differences. Older versions are rebuilt by undoing events backwards.
 
@@ -103,11 +108,13 @@ Routes declare their access level, input schema and description as data (`utils/
 
 - Payments are not connected. Plans can be switched only in development mode, and nothing is charged.
 - The SDK is not published to npm. Check that you can use the `@undo` scope, or rename the packages.
+- Email delivery is tested against a local SMTP server, not with a real provider.
 - Rate limits are counted per API process.
+- Lowering a plan keeps projects, members and settings that the lower plan would not allow. Only new ones are refused.
 - Private fields are recognized by name, not by content.
 - Restoring does not bring back files, sent emails or other effects outside the database.
 - The privacy policy and terms are drafts for a lawyer to complete.
 
 ## Connecting an existing application
 
-Read `examples/adapter-template/CHECKLIST.md`. For deployment, read `infrastructure/deployment/DEPLOYMENT.md`.
+Read `examples/adapter-template/INTEGRATION.md`, then work through `CHECKLIST.md` next to it. For deployment, read `infrastructure/deployment/DEPLOYMENT.md`.

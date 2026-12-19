@@ -28,6 +28,16 @@ function createMongooseHandler({ model, label, idField = '_id', allowFields, pro
   const load = (resourceId) => model.collection.findOne({ [idField]: castId(resourceId) });
   const toRecord = (raw) => serialize(raw);
 
+  /** The value is already written when this runs, so an error here is a warning, not a failure. */
+  async function followUp(restore, resourceId) {
+    try {
+      await afterRestore?.({ restore, resourceId });
+      return {};
+    } catch (error) {
+      return { warning: `afterRestore failed: ${error.message}` };
+    }
+  }
+
   async function applyFields(restore) {
     const { changes, resourceId } = restore;
     const blocked = changes.find((c) => !isWritable(c.field));
@@ -71,6 +81,11 @@ function createMongooseHandler({ model, label, idField = '_id', allowFields, pro
     const update = {};
     if (Object.keys($set).length) update.$set = $set;
     if (Object.keys($unset).length) update.$unset = $unset;
+    // As save() does when it replaces a list: a save that is still running with the old list must
+    // not write to a position in the new one.
+    const { versionKey } = model.schema.options;
+    const replacesList = changes.some(({ field }) => [raw, cast].some((r) => Array.isArray(r[field.split('.')[0]])));
+    if (versionKey && replacesList && typeof raw[versionKey] === 'number') update.$inc = { [versionKey]: 1 };
     const { matchedCount } = await model.collection.updateOne(filter, update);
     const stored = await load(resourceId);
     if (!matchedCount) {
@@ -79,8 +94,8 @@ function createMongooseHandler({ model, label, idField = '_id', allowFields, pro
         ...(stored ? { current: pickValues(projectFields(stored, changes), changes, paths) } : { resourceMissing: true }),
       };
     }
-    if (afterRestore) await afterRestore({ restore, resourceId });
     return {
+      ...await followUp(restore, resourceId),
       status: 'applied',
       before: pickValues(current, changes, paths),
       after: pickValues(projectFields(stored, changes), changes, paths),
@@ -102,6 +117,9 @@ function createMongooseHandler({ model, label, idField = '_id', allowFields, pro
     const invalid = await validationError(doc);
     if (invalid) return { status: 'failed', message: `The record could not be recreated: ${invalid.message}` };
     const toStore = doc.toObject({ depopulate: true, flattenMaps: true });
+    // Mongoose adds its version counter while saving, and this does not go through save().
+    const { versionKey } = model.schema.options;
+    if (versionKey) toStore[versionKey] = 0;
     // Strict schemas silently drop unknown fields. Refuse before writing an incomplete record.
     const lost = diff(record, serialize(toStore)).find((c) => 'before' in c && c.field !== updatedAt);
     if (lost) return { status: 'failed', message: `"${lost.field}" cannot be stored by the current ${model.modelName} schema` };
@@ -111,8 +129,7 @@ function createMongooseHandler({ model, label, idField = '_id', allowFields, pro
       if (error.code === 11000) return { status: 'conflict', message: 'Another record already uses a unique value from this one' };
       throw error;
     }
-    if (afterRestore) await afterRestore({ restore, resourceId });
-    return { status: 'applied', recreated: true, record: redact(toRecord(await load(resourceId))).value };
+    return { ...await followUp(restore, resourceId), status: 'applied', recreated: true, record: redact(toRecord(await load(resourceId))).value };
   }
 
   return { label, applyFields, ...(allowRecreate ? { recreate } : {}) };

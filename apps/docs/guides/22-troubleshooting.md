@@ -35,7 +35,7 @@ The live value was not the one UNDO expected, so nothing was written. Open a new
 
 ## A change is missing
 
-It probably did not go through the SDK. Look for direct database writes, scripts and scheduled jobs. With the outbox, check `await outbox.stats()` for waiting or rejected items.
+It probably did not go through the SDK. Look for direct database writes, scripts and scheduled jobs. With the outbox, check `await outbox.stats()` for waiting or rejected items. Waiting items are sent by themselves once the cause in their `lastError` is gone.
 
 ## Webhook test fails with "not signed correctly"
 

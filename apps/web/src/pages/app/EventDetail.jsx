@@ -43,6 +43,7 @@ export default function EventDetail() {
             {e.status === 'PENDING' && <Note tone="warn">Your application has not confirmed that this change was written, so it cannot be restored yet. {canRequest && <span className="d-block mt-2"><Button size="sm" variant="outline" onClick={() => setDialog('commit')}>Mark as committed</Button>{' '}<Button size="sm" variant="outline" onClick={() => setDialog('cancel')}>Mark as cancelled</Button></span>}</Note>}
             {['FAILED', 'CANCELLED'].includes(e.status) && <Note>This change never took effect{e.statusReason ? `: ${e.statusReason}` : '.'}</Note>}
             {e.source === 'observed' && <Note tone="warn">UNDO found this change while preparing a restore. Your application did not report it.</Note>}
+            {e.confirmedLate && <Note>A change that happened after this one was confirmed first. The record therefore kept its newer values.</Note>}
             {e.drift.length > 0 && <Note tone="warn">Before this change, {e.drift.map((d) => `"${d.field}"`).join(', ')} had already been changed without UNDO being told.</Note>}
             {currentlyDeleted && !isDelete && <Note>This record is deleted now.</Note>}
             <div className="split">

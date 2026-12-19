@@ -5,10 +5,12 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import mongoose from 'mongoose';
+import shared from '@undo/shared';
 import * as models from '../models/index.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
-import { decodePayload } from '../utils/payload.js';
+import { decodePayload, encodePayload } from '../utils/payload.js';
+import { enqueue } from './queue.js';
 import { evaluateProject } from '../services/detection.service.js';
 import { deliverEmail } from '../services/email.service.js';
 import { notify } from '../services/notification.service.js';
@@ -40,6 +42,28 @@ async function checkUsage({ organization: id }) {
       : `${events.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} events on the ${plan.name} plan.`,
     link: '/app/billing',
   });
+}
+
+/** Safety net for a process that stopped between confirming a change and asking for a check. */
+async function sweepDetection() {
+  const recent = await models.Project.find({ deletedAt: null, 'connection.lastEventAt': { $gt: new Date(Date.now() - 24 * 3600_000) } }).distinct('_id');
+  for (const id of recent) {
+    await enqueue('detection.evaluate', { project: String(id) }, { dedupeKey: `detect:${id}`, releaseKeyOnStart: true });
+  }
+}
+
+/** Removes newly excluded fields from the stored current state of every record of a project. */
+async function scrubExcluded({ project: id }) {
+  const project = await models.Project.findById(id).lean();
+  if (!project) return;
+  for await (const doc of models.ResourceState.find({ project: id }).lean().cursor()) {
+    const { value, redacted } = shared.redact(decodePayload(doc.state), project.settings.excludedFields);
+    if (redacted.length) {
+      // The version in the filter protects a change confirmed at the same moment. The job queued
+      // by the next settings change, or the next confirmed change, cleans such a record.
+      await models.ResourceState.updateOne({ _id: doc._id, version: doc.version }, { $set: { state: encodePayload(value) }, $addToSet: { redactedFields: { $each: redacted } } });
+    }
+  }
 }
 
 async function archive(project, events) {
@@ -84,6 +108,8 @@ async function purgeDeletedProjects() {
 
 export const handlers = {
   'detection.evaluate': evaluateProject,
+  'detection.sweep': sweepDetection,
+  'privacy.scrub': scrubExcluded,
   'email.send': ({ id }, context) => deliverEmail(id, context),
   'webhook.restore': deliverRestore,
   'usage.check': checkUsage,
@@ -94,4 +120,5 @@ export const handlers = {
 export const schedule = [
   { type: 'retention.sweep', everyMs: 6 * 3600_000 },
   { type: 'recovery.expire', everyMs: 5 * 60_000 },
+  { type: 'detection.sweep', everyMs: 5 * 60_000 },
 ];

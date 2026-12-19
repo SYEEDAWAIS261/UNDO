@@ -70,6 +70,6 @@ Answer with HTTP 200 and a [result](/docs/restore-handlers). Sign it with the sa
 
 ## Retries
 
-UNDO waits 10 seconds. After a network error, a timeout, or HTTP 408, 429 or 5xx it tries again, up to 5 times with growing pauses. Other answers are final. If every attempt fails, UNDO cannot know whether your application wrote the value, so the restore says that you should check the record.
+UNDO waits 10 seconds. After a network error, a timeout, or HTTP 408, 429 or 5xx it tries again, up to 8 attempts over about 4 minutes. Other answers are final. If every attempt fails, UNDO cannot know whether your application wrote the value, so the restore says that you should check the record.
 
 The URL must use https and a public address. Redirects are not followed.

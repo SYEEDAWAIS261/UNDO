@@ -25,8 +25,9 @@ export default function Members() {
   const query = useGet(`${path}/members`);
   const [removing, setRemoving] = useState(null);
   const form = useZodForm(z.object({ email: rules.email, role: z.string() }), { email: '', role: 'member' });
-  const setRole = useAct(({ id, role }) => api.patch(`${path}/members/${id}`, { role }), { success: 'The role was changed' });
+  const setRole = useAct(({ id, role }) => api.patch(`${path}/members/${id}`, { role }), { success: 'The role was changed', keepPending: true });
   const remove = useAct((m) => api.delete(m.invitation ? `${path}/invitations/${m.id}` : `${path}/members/${m.id}`), {
+    leaves: removing?.id === user.id,
     success: 'Access was removed', onSuccess: (_d, m) => { setRemoving(null); if (m.id === user.id) navigate('/app/projects'); },
   });
   return (
@@ -35,7 +36,7 @@ export default function Members() {
         <QueryView query={query}>{({ members, invitations }) => (
           <DataTable caption="Project team" rows={[...members, ...invitations.map((i) => ({ ...i, invitation: true, name: i.email }))]} columns={[
             { label: 'Person', render: (m) => <><strong style={{ fontWeight: 600 }}>{m.name}</strong><span className="sub">{m.invitation ? `Invited, expires ${formatDate(m.expiresAt)}` : m.email}</span></> },
-            { label: 'Role', render: (m) => (VIA[m.via] ? VIA[m.via] : isOwner && !m.invitation ? <select className="form-select" style={{ width: 130 }} aria-label={`Role of ${m.name}`} value={m.role} disabled={setRole.isPending} onChange={(e) => setRole.mutate({ id: m.id, role: e.target.value })}>{ROLES}</select> : sentence(m.role)) },
+            { label: 'Role', render: (m) => (VIA[m.via] ? VIA[m.via] : isOwner && !m.invitation ? <select className="form-select" style={{ width: 130 }} aria-label={`Role of ${m.name}`} value={setRole.isPending && setRole.variables.id === m.id ? setRole.variables.role : m.role} disabled={setRole.isPending} onChange={(e) => setRole.mutate({ id: m.id, role: e.target.value })}>{ROLES}</select> : sentence(m.role)) },
             { label: 'Remove', hideLabel: true, right: true, render: (m) => !VIA[m.via] && (isOwner || m.id === user.id) && <Button size="sm" variant="outline" onClick={() => setRemoving(m)}>{m.id === user.id ? 'Leave project' : 'Remove'}</Button> },
           ]} />
         )}</QueryView>

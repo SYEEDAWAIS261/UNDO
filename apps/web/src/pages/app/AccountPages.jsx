@@ -55,7 +55,7 @@ export function Security() {
   const [password, setPassword] = useState('');
   const form = useZodForm(z.object({ currentPassword: z.string().min(1, 'Enter your current password'), newPassword: rules.password, confirm: z.string() }).refine((v) => v.newPassword === v.confirm, { path: ['confirm'], message: 'The passwords do not match' }), { currentPassword: '', newPassword: '', confirm: '' });
   const end = useAct((id) => api.delete(`/me/sessions/${id}`), { success: 'The session was ended' });
-  const leave = { onSuccess: () => { clear(); navigate('/login'); } };
+  const leave = { leaves: true, onSuccess: () => { clear(); navigate('/login'); } };
   const endAll = useAct(() => api.post('/auth/logout-all'), leave);
   const remove = useAct((confirm) => api.post('/me/delete', { password, confirm }), leave);
   return (
@@ -98,7 +98,8 @@ export function NotificationsPage() {
   const read = useAct((id) => api.post(`/notifications/${id}/read`));
   const save = useAct((notifications) => api.patch('/me', { notifications }), { onSuccess: (data) => setUser(data) });
   const prefs = user.preferences.notifications;
-  const value = (type, channel) => prefs[type]?.[channel] !== false;
+  const changing = save.isPending ? save.variables : {};
+  const value = (type, channel) => (changing[type] || prefs[type])?.[channel] !== false;
   const toggle = (type, channel) => save.mutate({ [type]: { inApp: value(type, 'inApp'), email: value(type, 'email'), [channel]: !value(type, channel) } });
   return (
     <>

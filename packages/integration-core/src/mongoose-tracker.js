@@ -38,6 +38,19 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
   });
 
   /**
+   * Without a transaction the change is recorded before it is written, so fields that a save() hook
+   * changes are only known afterwards. They follow as a change of their own.
+   */
+  async function recordHookChanges({ event, doc }) {
+    if (!event.after) return;
+    const stored = snapshot(doc);
+    if (!diff(event.after, stored).length) return;
+    const { operation: _operation, after, before: _before, ...rest } = event;
+    await undo.captureUpdate({ ...rest, before: after, after: stored, status: 'COMMITTED', metadata: { ...event.metadata, changedBy: 'save hook' } })
+      .catch((error) => undo.logger?.warn?.(`[undo] Changes made by a save hook were not recorded: ${error.message}`));
+  }
+
+  /**
    * prepare(session) loads documents and returns [{ event, write(session), doc }].
    * Nothing is written until every event has been built.
    */
@@ -46,7 +59,11 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
     if (transactional && outbox) {
       const docs = await runInTransaction(connection, async (session) => {
         const steps = await prepare(session);
-        for (const step of steps) await step.write(session);
+        for (const step of steps) {
+          await step.write(session);
+          // save() hooks can change more fields. History has to show what was really stored.
+          if (step.event.after) step.event.after = snapshot(step.doc);
+        }
         await outbox.add(steps.map((s) => s.event), { session });
         return steps.map((s) => s.doc);
       });
@@ -57,6 +74,7 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
     const docs = [];
     for (const step of await prepare(null)) {
       await undo.track(step.event, () => step.write(null));
+      await recordHookChanges(step);
       docs.push(step.doc);
     }
     return docs;
@@ -64,7 +82,11 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
 
   const updateStep = (doc, patch, operation, context) => {
     const before = snapshot(doc);
-    doc.set(typeof patch === 'function' ? patch(doc) : patch);
+    const values = typeof patch === 'function' ? patch(doc) : patch;
+    // Mongoose would ignore these without a word, and the write would be lost.
+    const operator = Object.keys(values || {}).find((key) => key.startsWith('$'));
+    if (operator) throw new TypeError(`"${operator}" is not supported. Return the new values instead: update(id, (doc) => ({ stock: doc.stock + 1 }))`);
+    doc.set(values);
     const after = snapshot(doc);
     if (!diff(before, after).length) return null;
     return { doc, event: describe(doc, operation, { before, after }, context), write: (session) => doc.save({ session }) };

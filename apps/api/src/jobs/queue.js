@@ -54,6 +54,8 @@ async function run(job, handlers) {
   }, LEASE_MS / 3);
   const isLastAttempt = job.attempts >= job.maxAttempts;
   try {
+    // Only reached when earlier attempts ended without reporting back: the process was killed.
+    if (job.attempts > job.maxAttempts) throw new Error(`Stopped after ${job.maxAttempts} attempts that never finished`);
     const handler = handlers[job.type];
     if (!handler) throw new Error(`No handler for job type "${job.type}"`);
     await handler(job.payload, { attempt: job.attempts, isLastAttempt });

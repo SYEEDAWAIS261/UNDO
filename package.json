@@ -31,8 +31,13 @@
     "test:sdk": "vitest run --config tests/vitest.sdk.config.js",
     "test:api": "vitest run --config tests/vitest.api.config.js",
     "test:e2e": "playwright test --config tests/e2e/playwright.config.js",
+    "verify": "node scripts/verify-lifecycle.js",
+    "smoke": "node scripts/smoke-test.js",
     "pack:sdk": "node scripts/pack-sdk.js",
     "openapi": "npm run openapi -w @undo/api"
+  },
+  "dependencies": {
+    "@undo/sdk": "^1.0.0"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.0",
@@ -41,6 +46,10 @@
     "eslint": "^10.17.0",
     "eslint-plugin-react-hooks": "^7.0.0",
     "globals": "^17.0.0",
+    "mongoose-6": "npm:mongoose@^6.13.15",
+    "mongoose-7": "npm:mongoose@^7.8.17",
+    "mongoose-8": "npm:mongoose@^8.24.15",
+    "smtp-server": "^3.22.0",
     "supertest": "^7.3.2",
     "vitest": "^5.1.2"
   }

@@ -12,7 +12,10 @@ async function waitForUndo() {
 }
 
 await waitForUndo();
-const store = await createStore({ mongoUri, undoConfig });
+const store = await createStore({ mongoUri, undoConfig }).catch((error) => {
+  console.error(`The demo store could not start: ${error.message}\nIs MongoDB running? Start it with "npm run db:up", then restart.`);
+  process.exit(1);
+});
 const server = store.app.listen(port, () => {
   console.log(`Demo store is running on http://localhost:${port}`);
   if (!undoConfig) console.log('It is not connected to UNDO yet. Run "npm run seed" in the project root and restart.');

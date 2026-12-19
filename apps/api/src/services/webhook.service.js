@@ -3,7 +3,7 @@ import https from 'node:https';
 import dns from 'node:dns';
 import net from 'node:net';
 import shared from '@undo/shared';
-import { Project, RecoveryRequest, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
+import { Project, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { env } from '../config/env.js';
 import { decryptSecret, encryptSecret, publicId, randomId } from '../utils/crypto.js';
 import { badRequest, notFound } from '../utils/errors.js';
@@ -20,7 +20,10 @@ for (const [address, prefix] of [
   ['0.0.0.0', 8], ['10.0.0.0', 8], ['100.64.0.0', 10], ['127.0.0.0', 8], ['169.254.0.0', 16], ['172.16.0.0', 12],
   ['192.0.0.0', 24], ['192.168.0.0', 16], ['198.18.0.0', 15], ['224.0.0.0', 4], ['240.0.0.0', 4],
 ]) privateRanges.addSubnet(address, prefix, 'ipv4');
-for (const [address, prefix] of [['::', 128], ['::1', 128], ['fc00::', 7], ['fe80::', 10], ['ff00::', 8], ['64:ff9b::', 96]]) {
+for (const [address, prefix] of [
+  // The last four carry an IPv4 address inside (compatible, NAT64, 6to4, Teredo).
+  ['fc00::', 7], ['fe80::', 10], ['fec0::', 10], ['ff00::', 8], ['::', 96], ['64:ff9b::', 32], ['2002::', 16], ['2001::', 32],
+]) {
   privateRanges.addSubnet(address, prefix, 'ipv6');
 }
 
@@ -146,8 +149,14 @@ async function deliver({ project, endpoint, type, data, attempt, recovery }) {
       outcome.error = 'The response was not signed correctly. Check the webhook signing secret';
       outcome.retryable = false;
     } else {
-      outcome.result = JSON.parse(response.body);
-      outcome.ok = true;
+      const result = JSON.parse(response.body);
+      if (typeof result?.status === 'string') {
+        outcome.result = result;
+        outcome.ok = true;
+      } else {
+        outcome.error = 'The signed answer does not contain a result with a "status"';
+        outcome.retryable = false;
+      }
     }
   } catch (error) {
     outcome.error = String(error.message).slice(0, 300);
@@ -171,14 +180,11 @@ export async function sendTestWebhook(project) {
 
 /** Job handler: delivers an approved restore. Throwing asks the queue to try again later. */
 export async function deliverRestore({ recovery }, { attempt, isLastAttempt }) {
-  const request = await leaseRequest({ _id: recovery });
-  if (!request) {
-    const current = await RecoveryRequest.findById(recovery).lean();
-    if (current?.status === 'EXECUTING') throw new Error('Another attempt is still running');
-    return;
-  }
+  const request = await leaseRequest({ _id: recovery }, { takeOver: true });
+  if (!request) return; // cancelled or already finished
   const project = await Project.findOne({ _id: request.project, deletedAt: null });
   if (!project) { await failRequest(request, { _id: request.project, name: 'Deleted project' }, 'PROJECT_DELETED', 'The project was deleted'); return; }
+  if (project.status === 'suspended') { await failRequest(request, project, 'PROJECT_SUSPENDED', 'The project was suspended before the restore was delivered. Nothing was sent'); return; }
   const endpoint = await WebhookEndpoint.findOne({ project: project._id, enabled: true }).select('+secretEncrypted');
   if (!endpoint) { await failRequest(request, project, 'NO_WEBHOOK', 'The webhook was removed or turned off'); return; }
 

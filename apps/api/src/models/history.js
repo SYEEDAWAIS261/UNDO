@@ -36,13 +36,17 @@ export const Event = define('Event', {
   status: { type: String, enum: EVENT_STATUS, required: true },
   statusReason: String,
   version: Number,
+  /** What confirming this event really changed, when that differs from its own data. */
+  effect: { type: new Schema(payloadField, { _id: false }) },
+  /** True when a change that happened later was confirmed first. */
+  confirmedLate: Boolean,
   committedAt: Date,
   settledAt: Date,
 }, {
   indexes: [
     [{ project: 1, occurredAt: -1, _id: -1 }],
     [{ project: 1, resource: 1, resourceId: 1, version: -1 }, { unique: true, partialFilterExpression: { version: { $exists: true } } }],
-    [{ project: 1, resource: 1, resourceId: 1, occurredAt: -1 }],
+    [{ project: 1, resource: 1, resourceId: 1, occurredAt: -1, _id: -1 }],
     [{ project: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } }],
     [{ project: 1, status: 1, committedAt: -1 }],
     [{ project: 1, operation: 1, occurredAt: -1 }],

@@ -32,6 +32,14 @@ const schema = z.object({
   RATE_LIMIT_KEY_PER_MIN: int(1200),
   MAX_EVENT_BYTES: int(256 * 1024),
   ARCHIVE_DIR: z.string().optional(),
+}).superRefine((e, ctx) => {
+  if (e.NODE_ENV !== 'production') return;
+  const fail = (field, message) => ctx.addIssue({ code: 'custom', path: [field], message });
+  // Otherwise a customer could point a webhook at your own internal services.
+  if (e.ALLOW_PRIVATE_WEBHOOKS) fail('ALLOW_PRIVATE_WEBHOOKS', 'must not be true in production');
+  // Session cookies are marked Secure, so nobody could stay signed in. Browsers exempt localhost.
+  const { protocol, hostname } = new URL(e.APP_URL);
+  if (protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(hostname)) fail('APP_URL', 'must use https in production');
 });
 
 // Docker Compose passes unset variables as empty strings. Treat them as absent.

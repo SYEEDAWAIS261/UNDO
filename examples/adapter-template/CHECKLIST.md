@@ -1,14 +1,16 @@
 # Connecting an existing application (for example TechnoZ)
 
+Read `INTEGRATION.md` first. It explains each point.
+
 UNDO contains no code specific to any customer. This list is what has to be found out and done in the application's own backend. Nothing in it assumes how TechnoZ is built.
 
 ## 1. Inspect the code first
 
-- [ ] Which MongoDB driver or ODM is used, and which version? The adapter needs Mongoose. For anything else, write `applyFields` and `recreate` by hand (see the *Restore handlers* guide).
+- [ ] Which MongoDB driver or ODM is used, and which version? The adapter needs Mongoose 6 to 9. For anything else, write `applyFields` and `recreate` by hand (see the *Restore handlers* guide).
 - [ ] Is the production database a replica set or Atlas cluster? Transactions need one. Without it, the tracker records changes as PENDING and confirms them after the write.
 - [ ] What are the product model, its collection and its identifier field called?
 - [ ] List **every** place that writes products: admin routes, bulk import, stock changes at checkout, scheduled jobs, scripts. A write path that is not tracked will not appear in history.
-- [ ] Which `pre`/`post` hooks does the model have? They do not run during a restore. Move what matters into `afterRestore`.
+- [ ] Which `pre`/`post` hooks does the model have? They do not run during a restore. Move what matters into `afterRestore`, and list calculated fields that must be restored together.
 - [ ] Are prices, stock, images or specifications stored in other collections? Each needs its own handler.
 - [ ] How does the application know who is signed in? That value becomes `actor`.
 

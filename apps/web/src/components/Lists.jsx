@@ -17,7 +17,7 @@ export function useFilters(defaults = {}) {
 }
 
 export const FilterSelect = ({ label, value = '', onChange, options }) => (
-  <label>{label}<select className="form-select" value={value} onChange={(e) => onChange(e.target.value)}>{options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}</select></label>
+  <label>{label}<select className="form-select" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>{options.map(([v, text]) => <option key={v} value={v}>{text}</option>)}</select></label>
 );
 
 export function ProjectFilter({ value, onChange, all = true }) {

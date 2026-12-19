@@ -4,7 +4,11 @@ import { connectionStatus } from './connection.service.js';
 import { serializeIncident } from './detection.service.js';
 import { serializeRequest } from './recovery.service.js';
 
-/* Every number here is computed from stored records at request time. */
+/*
+ * Every number here is computed from stored records at request time. Only COMMITTED events count
+ * as changes: pending, failed and cancelled ones never happened as far as UNDO knows.
+ */
+const COMMITTED = 'COMMITTED';
 
 const ACTIVE_INCIDENTS = ['open', 'acknowledged', 'investigating'];
 const byDay = (field) => ({ $dateToString: { format: '%Y-%m-%d', date: field } });
@@ -19,7 +23,7 @@ function daysBetween(from, to) {
 export async function analytics(scope, { from, to }) {
   const project = { $in: scope.ids };
   const inRange = { $gte: from, $lte: to };
-  const match = { project, occurredAt: inRange };
+  const match = { project, status: COMMITTED, occurredAt: inRange };
   const [perDay, perOperation, perProject, recoveryDays, recoveryStatus, incidentDays, usageDays, actors] = await Promise.all([
     Event.aggregate([{ $match: match }, { $group: { _id: byDay('$occurredAt'), count: { $sum: 1 } } }]),
     Event.aggregate([{ $match: match }, { $group: { _id: '$operation', count: { $sum: 1 } } }]),
@@ -68,19 +72,20 @@ export async function dashboard(scope) {
   const project = { $in: scope.ids };
   const projects = [...scope.byId.values()];
   const month = `${new Date().toISOString().slice(0, 7)}-01`;
-  const [events, recoverable, pending, activeIncidents, usage, storage, recentEvents, recentIncidents, pendingRequests, unconfirmed, perProject, records] = await Promise.all([
-    Event.countDocuments({ project }),
-    Event.countDocuments({ project, status: 'COMMITTED', operation: { $ne: 'CREATE' } }),
+  const [events, recoverable, pending, activeIncidents, usage, storage, recentEvents, recentIncidents, pendingRequests, unconfirmed, perProject, records, eventsThisMonth] = await Promise.all([
+    Event.countDocuments({ project, status: COMMITTED }),
+    Event.countDocuments({ project, status: COMMITTED, operation: { $ne: 'CREATE' } }),
     RecoveryRequest.countDocuments({ project, status: 'PENDING_APPROVAL' }),
     Incident.countDocuments({ project, status: { $in: ACTIVE_INCIDENTS } }),
-    UsageRecord.aggregate([{ $match: { project, day: { $gte: month } } }, { $group: { _id: null, apiRequests: { $sum: '$apiRequests' }, events: { $sum: '$events' } } }]),
+    UsageRecord.aggregate([{ $match: { project, day: { $gte: month } } }, { $group: { _id: null, apiRequests: { $sum: '$apiRequests' } } }]),
     Event.aggregate([{ $match: { project } }, { $group: { _id: null, bytes: { $sum: '$sizeBytes' } } }]),
     Event.find({ project }).sort({ occurredAt: -1, _id: -1 }).limit(8).lean(),
     Incident.find({ project, status: { $in: ACTIVE_INCIDENTS } }).sort({ createdAt: -1 }).limit(4).lean(),
     RecoveryRequest.find({ project, status: 'PENDING_APPROVAL' }).sort({ createdAt: -1 }).limit(4),
     Event.countDocuments({ project, status: 'PENDING', occurredAt: { $lt: new Date(Date.now() - 10 * 60_000) } }),
-    Event.aggregate([{ $match: { project } }, { $group: { _id: '$project', events: { $sum: 1 } } }]),
+    Event.aggregate([{ $match: { project, status: COMMITTED } }, { $group: { _id: '$project', events: { $sum: 1 } } }]),
     ResourceState.countDocuments({ project }),
+    Event.countDocuments({ project, status: COMMITTED, occurredAt: { $gte: new Date(month) } }),
   ]);
   const projectOf = (doc) => scope.byId.get(String(doc.project))?.project;
   return {
@@ -88,7 +93,7 @@ export async function dashboard(scope) {
       projects: projects.length,
       connectedProjects: projects.filter((p) => connectionStatus(p.project) === 'connected').length,
       events, recoverableChanges: recoverable, recordsTracked: records, pendingRecoveries: pending, activeIncidents,
-      apiRequestsThisMonth: usage[0]?.apiRequests || 0, eventsThisMonth: usage[0]?.events || 0,
+      apiRequestsThisMonth: usage[0]?.apiRequests || 0, eventsThisMonth,
       storageBytes: storage[0]?.bytes || 0, unconfirmedEvents: unconfirmed,
     },
     recentEvents: recentEvents.map((e) => serializeEvent(e, projectOf(e), { detail: true })),

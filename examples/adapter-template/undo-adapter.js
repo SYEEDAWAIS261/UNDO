@@ -33,13 +33,19 @@ export function connectUndo({ connection, models }) {
   // TODO: use these in place of Product.create / findByIdAndUpdate / findByIdAndDelete.
   const products = createMongooseTracker({ undo, model: models.Product, resource: 'product', labelField: 'name', outbox });
 
+  let worker;
   return {
-    undo, products,
+    undo, products, outbox,
     async start() {
       await outbox.createIndexes();
       await undo.syncHandlers();
       outbox.start();
-      undo.startRestoreWorker(); // Remove this line if the project uses webhook delivery.
+      worker = undo.startRestoreWorker(); // Remove this line if the project uses webhook delivery.
+    },
+    /** Call this when the process shuts down, before the database connection closes. */
+    async stop() {
+      await worker?.stop();
+      await outbox.stop();
     },
   };
 }

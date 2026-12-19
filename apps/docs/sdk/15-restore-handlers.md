@@ -18,7 +18,7 @@ await undo.syncHandlers();               // tells UNDO what this app can restore
 undo.startRestoreWorker();               // only for projects that use the SDK worker
 ```
 
-The handler writes only the selected fields, uses your schema's casting and validators, and repeats the expected values in the update filter. If another write arrives in between, nothing is changed. `save()` hooks do not run, so put side effects in `afterRestore`.
+The handler writes only the selected fields, uses your schema's casting and validators, and repeats the expected values in the update filter. If another write arrives in between, nothing is changed. `save()` hooks do not run, so put side effects in `afterRestore`. When a list is restored, `__v` goes up, as with `save()`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ The handler writes only the selected fields, uses your schema's casting and vali
 | `allowFields` | all | Only these fields may be restored |
 | `protectedFields` | `[]` | These fields are never restored |
 | `allowRecreate` | `true` | Whether deleted records may be created again |
-| `afterRestore` | none | Runs after a successful write |
+| `afterRestore` | none | Runs after a successful write. If it throws, the restore still succeeds and shows a warning, because the value is already stored |
 
 ## Any other database
 
@@ -80,4 +80,4 @@ Return the values you read back from the database. UNDO marks the restore as fai
 
 ## Repeated instructions
 
-An instruction can arrive twice when a connection breaks. The SDK stores successful results in the ledger and answers again without writing. Use `createMongoLedger(connection)` in production. The default keeps results in memory and forgets them when the process stops.
+An instruction can arrive twice when a connection breaks. The SDK stores successful results in the ledger and answers again without writing. Use `createMongoLedger(connection)` in production. It remembers them for 90 days. The default keeps results in memory and forgets them when the process stops.

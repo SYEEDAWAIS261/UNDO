@@ -7,7 +7,7 @@
 - Rotate keys when someone with access leaves.
 - Exclude personal data you do not need to restore.
 - Use `protectedFields` for values a restore must never change.
-- Leave **Let API keys approve** off unless you need it.
+- Leave **Let API keys approve** off unless you need it. It only covers restores that an API key requested, never those a person requested.
 - Keep database backups. UNDO does not replace them.
 
 ## How requests are signed

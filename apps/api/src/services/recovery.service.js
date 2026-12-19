@@ -18,6 +18,8 @@ const APPROVAL_DAYS = 7;
 const PICKUP_HOURS = 24;
 const LEASE_MS = 60_000;
 const SILENT_AFTER_MS = 3600_000;
+/** Retries after 2, 4, 8 ... 128 seconds: about four minutes, enough for a deployment. */
+const DELIVERY_ATTEMPTS = 8;
 
 const activeKeyFor = (e) => shared.sha256Hex(canonicalJson([String(e.project), e.resource, e.resourceId]));
 const personFrom = (auth) => (auth.type === 'user'
@@ -110,9 +112,12 @@ export async function createBatch({ auth, project, events, input, incident, req 
 // ----------------------------------------------------------------- approval
 
 function assertMayApprove({ auth, project, role, request }) {
+  if (project.status === 'suspended') throw forbidden('This project is suspended. Contact support', 'PROJECT_SUSPENDED');
   const policy = project.settings.recovery;
   if (auth.type === 'credential') {
     if (!policy.allowApiApproval) throw forbidden('API keys cannot approve restores in this project. A project owner can change this in the settings', 'API_APPROVAL_DISABLED');
+    // The setting lets automation finish its own work. A person's request still needs a person.
+    if (!request.requestedBy.credential) throw forbidden('API keys can approve only restores that an API key requested', 'REQUESTED_BY_PERSON');
     return;
   }
   if (policy.approval === 'member') {
@@ -146,19 +151,23 @@ export async function approveRequest({ auth, project, request, role, req }) {
   if (!destination.ready) throw unprocessable('NO_RESTORE_DESTINATION', destination.reason);
 
   const approvedBy = personFrom(auth);
-  const approved = await RecoveryRequest.findOneAndUpdate(
-    { _id: request._id, status: 'PENDING_APPROVAL' },
-    {
-      $set: { status: 'QUEUED', approvedBy, approvedAt: new Date(), expiresAt: new Date(Date.now() + PICKUP_HOURS * 3600_000) },
-      $push: { timeline: { at: new Date(), status: 'QUEUED', note: 'Approved', by: approvedBy.name } },
-    },
-    { returnDocument: 'after' },
-  );
+  // One transaction: an approved webhook restore always has the job that delivers it.
+  const approved = await inTransaction(async (session) => {
+    const updated = await RecoveryRequest.findOneAndUpdate(
+      { _id: request._id, status: 'PENDING_APPROVAL' },
+      {
+        $set: { status: 'QUEUED', approvedBy, approvedAt: new Date(), expiresAt: new Date(Date.now() + PICKUP_HOURS * 3600_000) },
+        $push: { timeline: { at: new Date(), status: 'QUEUED', note: 'Approved', by: approvedBy.name } },
+      },
+      { returnDocument: 'after', session },
+    );
+    if (updated && project.integrationType === 'webhook') {
+      await enqueue('webhook.restore', { recovery: String(updated._id) }, { maxAttempts: DELIVERY_ATTEMPTS, dedupeKey: `restore:${updated._id}`, session });
+    }
+    return updated;
+  });
   if (!approved) throw conflict('NOT_PENDING', 'This restore was already handled');
   await audit({ action: 'recovery.approved', auth, project: project._id, target: request.publicId, req });
-  if (project.integrationType === 'webhook') {
-    await enqueue('webhook.restore', { recovery: String(approved._id) }, { maxAttempts: 5, dedupeKey: `restore:${approved._id}` });
-  }
   return approved;
 }
 
@@ -191,12 +200,16 @@ export function restoreInstruction(request, project) {
   };
 }
 
-/** Takes a queued request for execution. An expired lease lets another attempt take over. */
-export function leaseRequest(filter) {
+/**
+ * Takes a queued request for execution. An expired lease lets another worker take over.
+ * `takeOver` ignores a running lease. It is for webhook jobs, where the job's own lock already
+ * guarantees that nobody else is delivering this request.
+ */
+export function leaseRequest(filter, { takeOver = false } = {}) {
   const now = new Date();
   const leaseId = newToken();
   return RecoveryRequest.findOneAndUpdate(
-    { ...filter, $or: [{ status: 'QUEUED' }, { status: 'EXECUTING', 'lease.expiresAt': { $lt: now } }] },
+    { ...filter, $or: [{ status: 'QUEUED' }, { status: 'EXECUTING', ...(takeOver ? {} : { 'lease.expiresAt': { $lt: now } }) }] },
     {
       $set: { status: 'EXECUTING', lease: { id: leaseId, expiresAt: new Date(now.getTime() + LEASE_MS) } },
       $inc: { attempts: 1 },
@@ -222,7 +235,7 @@ export async function completeRequest(request, project, result) {
   if (result.status === 'conflict') {
     await recordObservedState(request, project, result);
     return finish(request, project, {
-      status: 'CONFLICT', conflict: encodePayload({ fields: result.conflicts || [], current: result.current || {} }),
+      status: 'CONFLICT', conflict: encodePayload({ fields: Array.isArray(result.conflicts) ? result.conflicts.slice(0, 500) : [], current: result.current || {} }),
       error: { code: result.resourceMissing ? 'RECORD_MISSING' : 'LIVE_VALUE_CHANGED', message: text(result.message, 'The live record no longer matches. Nothing was written') },
     });
   }
@@ -238,7 +251,7 @@ export async function completeRequest(request, project, result) {
       status: 'FAILED', error: { code: 'VERIFICATION_FAILED', message: `Your application reported success, but ${mismatch}. Check this record manually` },
     });
   }
-  return finish(request, project, { status: 'SUCCEEDED' }, { changes, record });
+  return finish(request, project, { status: 'SUCCEEDED', warning: text(result.warning, null) }, { changes, record });
 }
 
 const text = (value, fallback) => (typeof value === 'string' && value ? value.slice(0, 500) : fallback);
@@ -260,14 +273,14 @@ function findRecordMismatch(record, reported) {
 }
 
 /** Moves a request to its final state. On success the new RESTORE event is written with it. */
-async function finish(request, project, { status, error, conflict: conflictPayload }, applied) {
+async function finish(request, project, { status, error, warning, conflict: conflictPayload }, applied) {
   const finished = await inTransaction(async (session) => {
     const updated = await RecoveryRequest.findOneAndUpdate(
       { _id: request._id, status: { $in: shared.ACTIVE_RECOVERY_STATUSES } },
       {
         $set: { status, finishedAt: new Date(), ...(error ? { error } : {}), ...(conflictPayload ? { conflict: conflictPayload } : {}) },
         $unset: { activeKey: '', lease: '' },
-        $push: { timeline: { at: new Date(), status, note: error?.message || 'Restored values were verified' } },
+        $push: { timeline: { at: new Date(), status, note: error?.message || `Restored values were verified${warning ? `. Your application reported: ${warning}` : ''}` } },
       },
       { returnDocument: 'after', session },
     );
@@ -290,6 +303,9 @@ async function writeRestoreEvent(request, project, { changes, record }, session)
     ? { snapshot: record, recreated: true }
     : { changes: changes.map((c) => ({ field: c.field, ...(c.expected.exists ? { before: c.expected.value } : {}), ...(c.action === 'set' ? { after: c.value } : {}) })) };
   const stored = encodePayload(payload);
+  // The write happened after the instruction was first handed out. A change of the same field that
+  // was reported since then came after the restore, because the restore would have met a conflict.
+  const appliedAt = request.timeline.find((t) => t.status === 'EXECUTING')?.at || new Date();
   const person = request.requestedBy.user && await User.findById(request.requestedBy.user).session(session).lean();
   const [event] = await Event.create([{
     project: project._id, resource: request.resource, resourceId: request.resourceId, resourceLabel: request.resourceLabel,
@@ -298,7 +314,7 @@ async function writeRestoreEvent(request, project, { changes, record }, session)
     actor: person ? { id: person.publicId, type: 'undo_user', name: person.name } : { id: 'api', type: 'api_key', name: request.requestedBy.name },
     idempotencyKey: `restore:${request.publicId}`, recoveryId: request.publicId, source: 'recovery',
     metadata: JSON.stringify({ restoredFromEvent: request.eventPublicId, ...(request.reason ? { reason: request.reason } : {}) }),
-    occurredAt: new Date(), status: 'PENDING',
+    occurredAt: appliedAt, status: 'PENDING',
   }], { session });
   return commitEvent(event, session || undefined);
 }

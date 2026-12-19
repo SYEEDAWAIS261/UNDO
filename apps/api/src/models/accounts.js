@@ -50,6 +50,8 @@ export const Organization = define('Organization', {
   publicId: publicIdField('org'),
   name: { type: String, required: true, trim: true, maxlength: 100 },
   owner: ref('User', { required: true, index: true }),
+  /** Changed inside transactions that check a plan limit, so simultaneous ones run one by one. */
+  revision: { type: Number, default: 0 },
   deletedAt: Date,
 });
 

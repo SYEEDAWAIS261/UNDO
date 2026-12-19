@@ -27,13 +27,17 @@ On a replica set or Atlas cluster, the product and its history entry are written
 | --- | --- |
 | `waiting` | Not delivered yet. Retried with growing pauses, up to 5 minutes |
 | `sent` | Accepted by UNDO |
-| `rejected` | Refused permanently, for example because it is too large or the plan is used up. It is kept with the reason |
+| `rejected` | Refused permanently, for example because it is too large. It is kept with the reason, and later items continue |
+
+Items are sent strictly in order. While the oldest one waits, because UNDO is down, the keys are wrong or the plan is used up, newer ones wait behind it. Sent items are deleted after 7 days.
 
 `await outbox.stats()` returns the three counts. Watch `rejected` in your monitoring.
 
 ## Standalone MongoDB
 
-A server that is not a replica set has no transactions. The tracker then records the change as `PENDING`, writes, and confirms. Use `undo.reconcile()` for events left behind by a crash.
+A server that is not a replica set has no transactions. The tracker then records the change as `PENDING`, writes, and confirms. Use `undo.reconcile()` for events left behind by a crash. Fields that a `save` hook changes follow as a second change.
+
+This is about your database. UNDO itself needs a replica set in production.
 
 ## What the tracker does not see
 
@@ -41,4 +45,4 @@ A server that is not a replica set has no transactions. The tracker then records
 - More than 500 records in one `updateMany` or `deleteMany`. Split larger jobs.
 - Binary fields. Add them to `ignoreFields`.
 
-`_id`, `__v` and `updatedAt` are not recorded.
+`_id`, `__v` and `updatedAt` are not recorded. Mongoose 6, 7, 8 and 9 are tested.

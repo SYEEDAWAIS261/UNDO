@@ -1,0 +1,46 @@
+// Starts the real server process with wrong production settings. It has to refuse, and say why.
+import { spawn } from 'node:child_process';
+import { describe, expect, it } from 'vitest';
+
+const good = {
+  NODE_ENV: 'production', PORT: '4779', LOG_LEVEL: 'info', APP_URL: 'https://undo.example.com',
+  MONGODB_URI: 'mongodb://127.0.0.1:1/none?serverSelectionTimeoutMS=300',
+  JWT_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: 'ab'.repeat(32),
+  ALLOW_PRIVATE_WEBHOOKS: 'false', SMTP_URL: '', CORS_ORIGINS: '',
+};
+const start = (overrides) => new Promise((resolve) => {
+  const child = spawn(process.execPath, ['apps/api/src/server.js'], { env: { PATH: process.env.PATH, ...good, ...overrides } });
+  let output = '';
+  child.stdout.on('data', (c) => { output += c; });
+  child.stderr.on('data', (c) => { output += c; });
+  child.on('close', (code) => resolve({ code, output }));
+});
+
+describe('production refuses to start', () => {
+  it.each([
+    ['without a token secret', { JWT_SECRET: '' }, /JWT_SECRET/],
+    ['with a short token secret', { JWT_SECRET: 'short' }, /JWT_SECRET: must be at least 32/],
+    ['without an encryption key', { ENCRYPTION_KEY: '' }, /ENCRYPTION_KEY/],
+    ['with webhooks to private networks allowed', { ALLOW_PRIVATE_WEBHOOKS: 'true' }, /ALLOW_PRIVATE_WEBHOOKS: must not be true in production/],
+    ['with an address that is not HTTPS', { APP_URL: 'http://undo.example.com' }, /APP_URL: must use https/],
+  ])('%s', async (name, overrides, message) => {
+    const { code, output } = await start(overrides);
+    expect(code).not.toBe(0);
+    expect(output).toMatch(message);
+  });
+
+  it('when the database cannot be reached, and does not print secrets', async () => {
+    const { code, output } = await start({});
+    expect(code).not.toBe(0);
+    expect(output).not.toMatch(/Invalid environment/);
+    expect(output).not.toContain(good.JWT_SECRET);
+    expect(output).not.toContain(good.ENCRYPTION_KEY);
+  });
+
+  // Needs a MongoDB that is not a replica set: TEST_STANDALONE_URI=mongodb://127.0.0.1:27018/x
+  it.skipIf(!process.env.TEST_STANDALONE_URI)('on a database without transactions', async () => {
+    const { code, output } = await start({ MONGODB_URI: process.env.TEST_STANDALONE_URI });
+    expect(code).not.toBe(0);
+    expect(output).toMatch(/not a replica set/);
+  });
+});

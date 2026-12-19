@@ -1,5 +1,5 @@
 import bcrypt from 'bcrypt';
-import { AuthToken, Organization, OrganizationMember, PlatformSetting, Project, ProjectMember, Session, Subscription, User } from '../models/index.js';
+import { AuditLog, AuthToken, EmailMessage, Invitation, Notification, Organization, OrganizationMember, PlatformSetting, Project, ProjectMember, Session, Subscription, User } from '../models/index.js';
 import { env } from '../config/env.js';
 import { inTransaction } from '../config/database.js';
 import { hashToken, newToken } from '../utils/crypto.js';
@@ -119,6 +119,7 @@ async function assertPassword(userId, password) {
 export async function changePassword(auth, { currentPassword, newPassword }, req) {
   await assertPassword(auth.user._id, currentPassword);
   await User.updateOne({ _id: auth.user._id }, { passwordHash: await hashPassword(newPassword) });
+  await AuthToken.deleteMany({ user: auth.user._id, purpose: 'reset-password' });
   await revokeSessions(auth.user._id, { exceptId: auth.session._id });
   await audit({ category: 'security', action: 'user.password_changed', auth, req });
 }
@@ -139,7 +140,7 @@ export async function revokeSession(auth, id) {
  * Closes an account. Projects in organizations the user owns are deleted with it. The user record
  * is stripped of personal data and kept, so audit entries still point to something.
  */
-export async function deleteAccount(auth, { password, confirm }, { req, res }) {
+export async function deleteAccount(auth, { password, confirm }, { req }) {
   await assertPassword(auth.user._id, password);
   if (confirm !== auth.user.email) throw badRequest('CONFIRMATION_MISMATCH', 'Type your email address to confirm');
   if (auth.user.platformRole === 'admin' && await User.countDocuments({ platformRole: 'admin', status: 'active' }) <= 1) {
@@ -157,5 +158,10 @@ export async function deleteAccount(auth, { password, confirm }, { req, res }) {
   await User.updateOne({ _id: auth.user._id }, {
     status: 'deleted', name: 'Deleted user', email: `deleted-${auth.user.publicId}@invalid`.toLowerCase(), passwordHash: await hashPassword(newToken()),
   });
-  return res;
+  // Audit entries stay, because they document what happened, but no longer name the person.
+  await Promise.all([
+    AuditLog.updateMany({ $or: [{ 'actor.user': auth.user._id }, { 'actor.label': auth.user.email }] }, { $set: { 'actor.label': 'Deleted user' }, $unset: { ip: '' } }),
+    AuthToken.deleteMany({ user: auth.user._id }), Notification.deleteMany({ user: auth.user._id }),
+    EmailMessage.deleteMany({ to: auth.user.email }), Invitation.deleteMany({ email: auth.user.email }), Session.deleteMany({ user: auth.user._id }),
+  ]);
 }

@@ -106,4 +106,6 @@ export const DetectionRule = define('DetectionRule', {
   windowSeconds: { type: Number, required: true, min: 10, max: 86400 },
   perActor: { type: Boolean, default: false },
   severity: { type: String, enum: ['low', 'medium', 'high', 'critical'], default: 'high' },
+  /** Events up to here were checked. Lets a delayed worker look at what it missed. */
+  evaluatedThrough: Date,
 });

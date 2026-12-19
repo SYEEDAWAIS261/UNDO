@@ -104,6 +104,7 @@ class Undo {
    */
   async captureBatch(changes, { throwOnError = false } = {}) {
     if (!Array.isArray(changes) || !changes.length) throw new UndoValidationError('captureBatch() needs a non-empty array');
+    if (changes.length > 500) throw new UndoValidationError('captureBatch() accepts at most 500 changes');
     const events = changes.map((c) => ({ idempotencyKey: crypto.randomUUID(), ...buildEvent(c, this) }));
     try {
       return (await this.http.request('POST', '/events/batch', { body: { events }, idempotent: true })).data;
@@ -296,13 +297,22 @@ class Undo {
   async runPendingRestores() {
     const { data: restores } = await this.http.request('POST', '/integrations/restores/claim', { body: {}, idempotent: true });
     const results = [];
+    let undelivered;
     for (const restore of restores) {
       const result = await this.registry.execute(restore);
-      await this.http.request('POST', `/integrations/restores/${enc(restore.recoveryId)}/result`, {
-        body: { leaseId: restore.leaseId, result }, idempotent: true,
-      });
       results.push(result);
+      try {
+        await this.http.request('POST', `/integrations/restores/${enc(restore.recoveryId)}/result`, {
+          body: { leaseId: restore.leaseId, result }, idempotent: true,
+        });
+      } catch (error) {
+        // The others still have to run. UNDO hands this one out again when its lease ends, and the
+        // ledger then answers without writing twice.
+        this.logger.warn?.(`[undo] The result of restore ${restore.recoveryId} could not be delivered: ${error.message}`);
+        undelivered = error;
+      }
     }
+    if (undelivered) throw undelivered;
     return results;
   }
 }

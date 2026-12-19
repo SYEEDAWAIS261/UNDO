@@ -46,7 +46,7 @@ export default function Dashboard() {
                 {recentEvents.length ? (
                   <ul className="list">{recentEvents.map((e) => (
                     <li key={e.id} className="list-row" style={{ alignItems: 'flex-start' }}>
-                      <div><div className="row-flex"><Operation value={e.operation} /><Link to={`/app/events/${e.id}`} style={{ color: 'var(--ink)', fontWeight: 550 }}>{e.resourceLabel || e.resourceId}</Link></div><ChangeSummary event={e} max={2} /></div>
+                      <div><div className="row-flex"><Operation value={e.operation} /><Link to={`/app/events/${e.id}`} style={{ color: 'var(--ink)', fontWeight: 550 }}>{e.resourceLabel || e.resourceId}</Link>{e.status !== 'COMMITTED' && <Status type="event" value={e.status} />}</div><ChangeSummary event={e} max={2} /></div>
                       <div className="text-end text-muted" style={{ fontSize: '0.875rem' }}><Time value={e.occurredAt} /><br />{e.actor?.name || e.actor?.id || ''}</div>
                     </li>
                   ))}</ul>

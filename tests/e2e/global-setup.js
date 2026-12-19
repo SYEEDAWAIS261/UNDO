@@ -28,7 +28,7 @@ export default async function setup() {
     JWT_SECRET: 'e2e-secret-that-is-long-enough-for-validation', ENCRYPTION_KEY: '22'.repeat(32), SMTP_URL: '', LOG_LEVEL: 'warn',
     ALLOW_PRIVATE_WEBHOOKS: 'true', RATE_LIMIT_AUTH_PER_15_MIN: '10000', API_PROXY_TARGET: 'http://localhost:4200',
   };
-  const run = (command, args, cwd) => spawn(command, args, { cwd, env, stdio: process.env.E2E_DEBUG ? 'inherit' : 'ignore', detached: true });
+  const run = (command, args, cwd) => spawn(command, args, { cwd, env, stdio: process.env.E2E_DEBUG ? 'inherit' : 'ignore', detached: process.platform !== 'win32' });
   // The production build is what gets tested.
   const web = path.join(root, 'apps/web');
   const vite = path.join(root, 'node_modules/vite/bin/vite.js');

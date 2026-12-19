@@ -37,7 +37,7 @@ function Resources({ project, rows, isOwner }) {
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState(null);
   const form = useZodForm(z.object({ resource: z.string().trim().min(1, 'Enter the resource name').max(100), label: z.string().trim().max(100), recreate: z.boolean() }), { resource: '', label: '', recreate: false });
-  const toggle = useAct((r) => api.put(`${path}/${encodeURIComponent(r.resource)}`, { enabled: !r.enabled }), { success: (r) => `Restores for "${r.resource}" are ${r.enabled ? 'on' : 'off'}` });
+  const toggle = useAct((r) => api.put(`${path}/${encodeURIComponent(r.resource)}`, { enabled: !r.enabled }), { success: (r) => `Restores for "${r.resource}" are ${r.enabled ? 'on' : 'off'}`, keepPending: true });
   const remove = useAct(() => api.delete(`${path}/${encodeURIComponent(removing.resource)}`), { success: 'The handler was removed', onSuccess: () => setRemoving(null) });
   return (
     <Panel title="Restore handlers" text="Resources your application can restore. The SDK registers them when your app starts." actions={isOwner && <Button variant="outline" onClick={() => setAdding(true)}>Add by hand</Button>}>
@@ -46,7 +46,7 @@ function Resources({ project, rows, isOwner }) {
           { label: 'Resource', render: (r) => <><strong style={{ fontWeight: 600 }}>{r.label}</strong><span className="sub mono">{r.resource}</span></> },
           { label: 'Can restore', render: (r) => (r.capabilities.recreate ? 'Fields and deleted records' : 'Fields only') },
           { label: 'Registered', render: (r) => (r.source === 'sdk' ? <>By the SDK<span className="sub"><Time value={r.lastSyncedAt} /></span></> : 'By hand') },
-          { label: 'Restores', render: (r) => (isOwner ? <div className="form-check form-switch"><input type="checkbox" role="switch" className="form-check-input" aria-label={`Allow restores for ${r.resource}`} checked={r.enabled} disabled={toggle.isPending} onChange={() => toggle.mutate(r)} /></div> : r.enabled ? 'On' : 'Off') },
+          { label: 'Restores', render: (r) => (isOwner ? <div className="form-check form-switch"><input type="checkbox" role="switch" className="form-check-input" aria-label={`Allow restores for ${r.resource}`} checked={toggle.isPending && toggle.variables.resource === r.resource ? !toggle.variables.enabled : r.enabled} disabled={toggle.isPending} onChange={() => toggle.mutate(r)} /></div> : r.enabled ? 'On' : 'Off') },
           { label: 'Remove', hideLabel: true, right: true, render: (r) => isOwner && <Button size="sm" variant="outline" onClick={() => setRemoving(r)}>Remove</Button> },
         ]} />
       ) : <Empty title="No restore handlers" actions={<Link className="btn btn-outline" to="/docs/restore-handlers">How to add one</Link>}>Changes are recorded without a handler, but they cannot be restored until your application registers one.</Empty>}

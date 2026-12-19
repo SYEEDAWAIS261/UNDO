@@ -31,7 +31,8 @@ export default function Rules() {
   const [editing, setEditing] = useState(null);
   const [removing, setRemoving] = useState(null);
   const remove = useAct(() => api.delete(`${path}/${removing.id}`), { success: 'The rule was deleted', onSuccess: () => setRemoving(null) });
-  const toggle = useAct(({ id, ...r }) => api.put(`${path}/${id}`, { ...r, enabled: !r.enabled }), { success: (r) => `"${r.name}" is ${r.enabled ? 'on' : 'off'}` });
+  const toggle = useAct(({ id, ...r }) => api.put(`${path}/${id}`, { ...r, enabled: !r.enabled }), { success: (r) => `"${r.name}" is ${r.enabled ? 'on' : 'off'}`, keepPending: true });
+  const isOn = (r) => (toggle.isPending && toggle.variables.id === r.id ? !toggle.variables.enabled : r.enabled);
   return (
     <>
       <Panel title="Detection rules" text="Fixed thresholds that you control. When one is passed, UNDO opens an incident and notifies the owners. It never changes your data." actions={isOwner && <Button onClick={() => setEditing({})}><Add />New rule</Button>}>
@@ -39,7 +40,7 @@ export default function Rules() {
           <DataTable caption="Detection rules" rows={rows} columns={[
             { label: 'Rule', render: (r) => <><strong style={{ fontWeight: 600 }}>{r.name}</strong><span className="sub">{describeRule(r)}</span></> },
             { label: 'Severity', render: (r) => <Status type="severity" value={r.severity} /> },
-            { label: 'Active', render: (r) => (isOwner ? <div className="form-check form-switch"><input type="checkbox" role="switch" className="form-check-input" aria-label={`Rule ${r.name}`} checked={r.enabled} disabled={toggle.isPending} onChange={() => toggle.mutate(r)} /></div> : r.enabled ? 'On' : 'Off') },
+            { label: 'Active', render: (r) => (isOwner ? <div className="form-check form-switch"><input type="checkbox" role="switch" className="form-check-input" aria-label={`Rule ${r.name}`} checked={isOn(r)} disabled={toggle.isPending} onChange={() => toggle.mutate(r)} /></div> : r.enabled ? 'On' : 'Off') },
             { label: 'Actions', hideLabel: true, right: true, render: (r) => isOwner && <span className="row-flex justify-content-end flex-nowrap"><Button size="sm" variant="outline" onClick={() => setEditing(r)}>Edit</Button><Button size="sm" variant="outline" onClick={() => setRemoving(r)}>Delete</Button></span> },
           ]} />
         )}</QueryView>

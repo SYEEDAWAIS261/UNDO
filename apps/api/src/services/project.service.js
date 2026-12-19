@@ -1,6 +1,8 @@
 import {
   ApiCredential, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
 } from '../models/index.js';
+import { inTransaction } from '../config/database.js';
+import { enqueue } from '../jobs/queue.js';
 import { encryptSecret, randomId } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { administeredOrganizations, projectOwnerIds } from './access.service.js';
@@ -29,14 +31,18 @@ export async function createProject(auth, input, req) {
     ? organizations.find((o) => o.publicId === input.organizationId)
     : organizations.find((o) => String(o.owner) === String(auth.user._id)) || organizations[0];
   if (!organization) throw notFound('Organization');
-  const existing = await Project.countDocuments({ organization: organization._id, deletedAt: null });
-  await assertPlanLimit(organization._id, 'projects', existing, existing === 1 ? 'project' : 'projects');
-
   const plan = await organizationPlan(organization._id);
-  const project = await Project.create({
-    organization: organization._id, createdBy: auth.user._id,
-    name: input.name, description: input.description, environment: input.environment, integrationType: input.integrationType,
-    settings: { retentionDays: Math.min(plan.limits.retentionDays ?? 365, 365) },
+  const project = await inTransaction(async (session) => {
+    // Writing to the organization makes simultaneous requests wait for each other.
+    await Organization.updateOne({ _id: organization._id }, { $inc: { revision: 1 } }, { session });
+    const existing = await Project.countDocuments({ organization: organization._id, deletedAt: null }).session(session);
+    await assertPlanLimit(organization._id, 'projects', existing, existing === 1 ? 'project' : 'projects');
+    const [created] = await Project.create([{
+      organization: organization._id, createdBy: auth.user._id,
+      name: input.name, description: input.description, environment: input.environment, integrationType: input.integrationType,
+      settings: { retentionDays: Math.min(plan.limits.retentionDays ?? 365, 365) },
+    }], { session });
+    return created;
   });
   await DetectionRule.insertMany(DEFAULT_RULES.slice(0, plan.limits.detectionRules ?? undefined).map((r) => ({ ...r, project: project._id })));
   const credential = await createCredential(project, { name: 'Default key', createdBy: auth.user._id });
@@ -56,6 +62,7 @@ export async function updateProject(project, input, { auth, req }) {
   for (const key of ['retentionDays', 'excludedFields']) if (input[key] !== undefined) project.settings[key] = input[key];
   for (const key of ['approval', 'allowApiApproval']) if (input[key] !== undefined) project.settings.recovery[key] = input[key];
   await project.save();
+  if (input.excludedFields) await enqueue('privacy.scrub', { project: String(project._id) });
   await audit({ action: 'project.updated', auth, project: project._id, target: project.publicId, details: { changed: Object.keys(input) }, req });
   return project;
 }
@@ -75,7 +82,7 @@ export async function deleteProject(project, { auth, req }) {
 export async function projectStats(project) {
   const scope = { project: project._id };
   const [events, records, incidents, recoveries, integrations, webhook, storage] = await Promise.all([
-    Event.countDocuments(scope),
+    Event.countDocuments({ ...scope, status: 'COMMITTED' }),
     ResourceState.countDocuments(scope),
     Incident.countDocuments({ ...scope, status: { $in: ['open', 'acknowledged', 'investigating'] } }),
     RecoveryRequest.countDocuments({ ...scope, status: 'SUCCEEDED' }),

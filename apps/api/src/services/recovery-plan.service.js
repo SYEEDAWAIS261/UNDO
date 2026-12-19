@@ -4,7 +4,7 @@ import { conflict, unprocessable } from '../utils/errors.js';
 import { eventChanges, serializeEvent } from './event.service.js';
 import { getState, sameValue, stateAtVersion, valueAt } from './state.service.js';
 
-const { diff, isFieldIncomplete } = shared;
+const { diff, isFieldIncomplete, redact, setPath } = shared;
 
 const pairs = (changes, side) => changes.map((c) => ({
   field: c.field, target: side in c ? { exists: true, value: c[side] } : { exists: false },
@@ -43,7 +43,7 @@ export async function planRecovery(project, event, { mode = 'fields', target = '
     if (mode === 'fields' && !event.operation.endsWith('DELETE')) {
       throw conflict('RECORD_DELETED', 'This record is currently deleted. Restore the full record instead of single fields');
     }
-    return planRecreate({ common, event, target, current, integration });
+    return planRecreate({ common, project, event, target, current, integration });
   }
 
   let wanted;
@@ -62,6 +62,8 @@ export async function planRecovery(project, event, { mode = 'fields', target = '
   }
 
   const redactedPaths = [...event.redactedFields, ...current.redactedFields];
+  // Older history may hold a field that was excluded later. It must not be written back.
+  const isExcluded = (field, value) => redact(setPath({}, field, value.exists ? value.value : null), project.settings.excludedFields).redacted.length > 0;
   const leftByEvent = new Map(pairs(eventChanges(event), target === 'before' ? 'after' : 'before').map((p) => [p.field, p.target]));
   const items = wanted.map(({ field, target: value }) => {
     const now = valueAt(current.state, field);
@@ -69,8 +71,9 @@ export async function planRecovery(project, event, { mode = 'fields', target = '
     // In fields mode, "before" should undo what this event left behind. Anything else means a
     // newer change would be overwritten, and the user has to confirm that.
     const newerChange = !unchanged && mode === 'fields' && target === 'before' && leftByEvent.has(field) && !sameValue(now, leftByEvent.get(field));
-    const blocked = isFieldIncomplete(field, redactedPaths)
-      ? 'Part of this value was excluded from history, so writing it back would erase live data' : null;
+    let blocked = null;
+    if (isExcluded(field, value)) blocked = 'This field is excluded in the project settings';
+    else if (isFieldIncomplete(field, redactedPaths)) blocked = 'Part of this value was excluded from history, so writing it back would erase live data';
     return { field, current: now, target: value, unchanged, newerChange, blocked };
   });
   const applicable = items.filter((i) => !i.unchanged && !i.blocked);
@@ -87,7 +90,7 @@ export async function planRecovery(project, event, { mode = 'fields', target = '
   };
 }
 
-async function planRecreate({ common, event, target, current, integration }) {
+async function planRecreate({ common, project, event, target, current, integration }) {
   const isDelete = event.operation.endsWith('DELETE');
   if (isDelete && target === 'after') throw unprocessable('RECORD_DID_NOT_EXIST', 'The record did not exist after this event');
   const past = await stateAtVersion(event, event.version, target);
@@ -95,16 +98,17 @@ async function planRecreate({ common, event, target, current, integration }) {
   if (integration && !integration.capabilities.recreate) {
     throw unprocessable('RECREATE_NOT_SUPPORTED', `The "${event.resource}" integration cannot recreate deleted records`);
   }
-  const excluded = [...new Set([...current.redactedFields, ...event.redactedFields])];
+  const { value: record, redacted } = redact(past.state, project.settings.excludedFields);
+  const excluded = [...new Set([...current.redactedFields, ...event.redactedFields, ...redacted])];
   return {
     ...common, mode: 'recreate', target,
-    items: Object.entries(past.state).map(([field, value]) => ({
+    items: Object.entries(record).map(([field, value]) => ({
       field, current: { exists: false }, target: { exists: true, value }, unchanged: false, newerChange: false, blocked: null,
     })),
     newerChanges: [],
     missingFields: excluded,
     canRestore: true,
-    payload: { changes: [], record: past.state },
+    payload: { changes: [], record },
   };
 }
 

@@ -71,7 +71,7 @@ function AuditTrail({ project }) {
 function DeleteProject({ project }) {
   const navigate = useNavigate();
   const [show, setShow] = useState(false);
-  const remove = useAct((confirmName) => api.delete(`/projects/${project.id}`, { confirmName }), { success: 'The project was deleted', onSuccess: () => navigate('/app/projects') });
+  const remove = useAct((confirmName) => api.delete(`/projects/${project.id}`, { confirmName }), { success: 'The project was deleted', leaves: true, onSuccess: () => navigate('/app/projects') });
   return (
     <Panel title="Delete project" className="panel-danger"><div className="panel-body"><p>Its keys stop working immediately. The stored history is removed permanently after 30 days. Your application's own data is not touched.</p><Button className="mt-3" variant="outline-danger" onClick={() => setShow(true)}>Delete project</Button></div>
       <ConfirmDialog show={show} title={`Delete ${project.name}`} confirmLabel="Delete project" tone="danger" confirmText={project.name} busy={remove.isPending} onClose={() => setShow(false)} onConfirm={(typed) => remove.mutate(typed)}>Your application can no longer record changes or receive restores.</ConfirmDialog>

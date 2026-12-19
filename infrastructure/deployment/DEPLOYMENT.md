@@ -1,6 +1,6 @@
 # Deployment
 
-The API is a Node.js process, the worker is the same code started with `worker.js`, and the web app is a folder of static files. The only required service is MongoDB as a **replica set** (Atlas, or one node as in the Compose file).
+The API is a Node.js process, the worker is the same code started with `worker.js`, and the web app is a folder of static files. The only required service is MongoDB as a **replica set** (Atlas, or one node as in the Compose file). In production the API refuses to start on a database without transactions, with a missing secret, with `ALLOW_PRIVATE_WEBHOOKS=true`, or with an `APP_URL` that is not HTTPS.
 
 ## One server with Docker Compose
 
@@ -28,6 +28,15 @@ The API is a Node.js process, the worker is the same code started with `worker.j
    docker compose -f infrastructure/docker/docker-compose.prod.yml --env-file .env.production exec api node apps/api/src/scripts/create-admin.js you@example.com
    ```
 
+   This also confirms the address, so it works before email is set up.
+
+5. Check the whole installation. This creates a temporary project, records and restores a change, and deletes the project:
+
+   ```bash
+   npm ci
+   UNDO_PASSWORD='your password' npm run smoke -- https://undo.example.com you@example.com
+   ```
+
 ## Separate hosting
 
 | Part | How |
@@ -43,7 +52,6 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 - [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
 - [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits.
 - [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**. Without it, every stored API and webhook secret is unusable.
-- [ ] `ALLOW_PRIVATE_WEBHOOKS` is not set.
 - [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
 - [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
 - [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.

@@ -23,7 +23,12 @@ if (env.isProduction) {
   process.exit(1);
 }
 
-await connectDatabase();
+try {
+  await connectDatabase();
+} catch (error) {
+  console.error(`Could not connect to MongoDB: ${error.message}\nStart it with "npm run db:up" and wait until "docker compose ps" says healthy.`);
+  process.exit(1);
+}
 await createIndexes();
 await ensurePlans();
 await removeDemoData();

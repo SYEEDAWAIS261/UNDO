@@ -67,7 +67,13 @@ class HandlerRegistry {
         : await handler.applyFields(restore, { ledger: this.ledger });
       const result = { ...base, ...outcome };
       // A conflict or failure may be resolved later, so only successes are remembered.
-      if (result.status === 'applied') await this.ledger.save(restore.recoveryId, result);
+      if (result.status === 'applied') {
+        // The write is done. Failing to remember it must not turn a success into a failure; a
+        // repeated instruction is then recognized because the values already match.
+        await this.ledger.save(restore.recoveryId, result).catch((error) => {
+          result.warning = [result.warning, `The restore ledger could not be saved: ${error.message}`].filter(Boolean).join('. ');
+        });
+      }
       return result;
     } catch (error) {
       return { ...base, status: 'failed', message: error.message || 'The restore handler threw an error' };

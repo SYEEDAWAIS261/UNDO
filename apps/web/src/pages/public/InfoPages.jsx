@@ -90,7 +90,7 @@ export function Pricing() {
   return (
     <Page title="Pricing" intro="Start free and change the plan when you need more. Prices are per organization.">
       <QueryView query={query}>{(plans) => <PlanGrid plans={plans} action={(p) => <Link className={`btn ${p.key === 'free' ? 'btn-primary' : 'btn-outline'}`} to={p.key === 'free' ? '/register' : '/contact'}>{p.key === 'free' ? 'Start free' : 'Contact us'}</Link>} />}</QueryView>
-      <div className="prose mt-5"><h2>What counts as an event?</h2><p>Each recorded create, update or delete of one record. A bulk change of 50 products counts as 50. Reading history and restoring are free.</p><h2>What happens at the limit?</h2><p>You are notified at 80% and at 100%. After that, new changes are refused until the next month. Changes kept by the transactional outbox are marked as rejected, and your application is told why.</p><h2>How do I pay?</h2><p>Online payments are not active yet. <Link to="/contact">Contact us</Link> about a paid plan.</p></div>
+      <div className="prose mt-5"><h2>What counts as an event?</h2><p>Each recorded create, update or delete of one record. A bulk change of 50 products counts as 50. Reading history and restoring are free.</p><h2>What happens at the limit?</h2><p>You are notified at 80% and at 100%. After that, new changes are refused until the next month. Changes in the transactional outbox are not lost. They wait in your database and are sent when there is room again.</p><h2>How do I pay?</h2><p>Online payments are not active yet. <Link to="/contact">Contact us</Link> about a paid plan.</p></div>
     </Page>
   );
 }

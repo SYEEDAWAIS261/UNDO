@@ -34,22 +34,86 @@ export async function evaluateProject({ project: projectId }) {
 
 async function evaluateRule(project, rule) {
   const filter = ruleFilter(rule);
-  // The window ends at the newest matching event, so a delayed job still sees the whole burst.
   const latest = await Event.findOne(filter).sort({ committedAt: -1 }).select('committedAt').lean();
   if (!latest) return;
-  const since = new Date(latest.committedAt.getTime() - rule.windowSeconds * 1000);
-  const groups = await Event.aggregate([
-    { $match: { ...filter, committedAt: { $gte: since } } },
-    { $group: { _id: { actor: rule.perActor ? '$actor.id' : null, resource: '$resource', record: '$resourceId' }, name: { $last: '$actor.name' }, first: { $min: '$committedAt' }, last: { $max: '$committedAt' } } },
-    { $group: { _id: '$_id.actor', name: { $last: '$name' }, count: { $sum: 1 }, first: { $min: '$first' }, last: { $max: '$last' } } },
-  ]);
+  // Normally one window, ending at the newest event. After an outage of the worker, also the
+  // busiest moments since the last check.
+  for (const until of [...await missedBursts(project, rule, filter, latest.committedAt), latest.committedAt]) {
+    await evaluateWindow(project, rule, filter, until);
+  }
+  await DetectionRule.updateOne({ _id: rule._id }, { $max: { evaluatedThrough: latest.committedAt } });
+}
 
-  for (const group of groups) {
-    if (rule.perActor && !group._id) continue;
+const MAX_BACKLOG = 100_000;
+
+/** Slides the window over unchecked events and returns each moment a group passed the threshold. */
+async function missedBursts(project, rule, filter, latest) {
+  const windowMs = rule.windowSeconds * 1000;
+  const checked = rule.evaluatedThrough?.getTime();
+  if (!checked || latest.getTime() - windowMs <= checked) return [];
+  const limit = rule.metric === 'percentage' ? (rule.threshold / 100) * await knownRecords(project, rule) : rule.threshold;
+  const events = Event.find({ ...filter, committedAt: { $gt: new Date(checked - windowMs), $lte: new Date(latest.getTime() - 1) } })
+    .sort({ committedAt: 1 }).limit(MAX_BACKLOG).select('resource resourceId actor.id committedAt').lean().cursor();
+  const groups = new Map();
+  const bursts = [];
+  for await (const e of events) {
+    const key = rule.perActor ? e.actor?.id : 'all';
+    if (!groups.has(key)) groups.set(key, { queue: [], records: new Map(), peak: null });
+    const g = groups.get(key);
+    const record = `${e.resource}\n${e.resourceId}`;
+    g.queue.push({ at: e.committedAt, record });
+    g.records.set(record, (g.records.get(record) || 0) + 1);
+    while (g.queue[0].at.getTime() < e.committedAt.getTime() - windowMs) {
+      const old = g.queue.shift();
+      const left = g.records.get(old.record) - 1;
+      if (left) g.records.set(old.record, left); else g.records.delete(old.record);
+    }
+    if (g.records.size > limit) {
+      if (!g.peak || g.records.size >= g.peak.size) g.peak = { size: g.records.size, at: e.committedAt };
+    } else if (g.peak) { bursts.push(g.peak.at); g.peak = null; }
+  }
+  for (const g of groups.values()) if (g.peak) bursts.push(g.peak.at);
+  return bursts.sort((a, b) => a - b);
+}
+
+const knownRecords = (project, rule) => {
+  const scope = { project: project._id, ...(rule.resource ? { resource: rule.resource } : {}) };
+  return ResourceState.countDocuments(rule.operation === 'DELETE' ? scope : { ...scope, deleted: false });
+};
+
+const groupKeyOf = (rule, group) => (rule.perActor ? String(group._id) : 'all');
+const CLOSED = ['resolved', 'dismissed'];
+
+const countGroups = (rule, match) => Event.aggregate([
+  { $match: match },
+  { $group: { _id: { actor: rule.perActor ? '$actor.id' : null, resource: '$resource', record: '$resourceId' }, name: { $last: '$actor.name' }, first: { $min: '$committedAt' }, last: { $max: '$committedAt' } } },
+  { $group: { _id: '$_id.actor', name: { $last: '$name' }, count: { $sum: 1 }, first: { $min: '$first' }, last: { $max: '$last' } } },
+]);
+
+/**
+ * Changes that belong to an incident somebody already closed are settled. Only what came after
+ * them counts, so a second mistake soon after the first opens an incident of its own.
+ */
+async function withoutClosed(project, rule, filter, until, group) {
+  const closed = await Incident.findOne({
+    project: project._id, rule: rule._id, groupKey: groupKeyOf(rule, group), status: { $in: CLOSED }, lastEventAt: { $gte: group.first },
+  }).sort({ lastEventAt: -1 }).select('lastEventAt').lean();
+  if (!closed) return group;
+  const [rest] = await countGroups(rule, {
+    ...filter, ...(rule.perActor ? { 'actor.id': group._id } : {}), committedAt: { $gt: closed.lastEventAt, $lte: until },
+  });
+  return rest;
+}
+
+async function evaluateWindow(project, rule, filter, until) {
+  const since = new Date(until.getTime() - rule.windowSeconds * 1000);
+  for (const found of await countGroups(rule, { ...filter, committedAt: { $gte: since, $lte: until } })) {
+    if (rule.perActor && !found._id) continue;
+    const group = await withoutClosed(project, rule, filter, until, found);
+    if (!group) continue;
     let percent;
     if (rule.metric === 'percentage') {
-      const scope = { project: project._id, ...(rule.resource ? { resource: rule.resource } : {}) };
-      const total = await ResourceState.countDocuments(rule.operation === 'DELETE' ? scope : { ...scope, deleted: false });
+      const total = await knownRecords(project, rule);
       if (total < MIN_RECORDS_FOR_PERCENTAGE) continue;
       percent = Math.round((group.count / total) * 1000) / 10;
     }
@@ -59,9 +123,9 @@ async function evaluateRule(project, rule) {
 
 /** Continuing activity extends the open incident instead of creating one per check. */
 async function openOrExtend(project, rule, group, observedPercent) {
-  const groupKey = rule.perActor ? String(group._id) : 'all';
+  const groupKey = groupKeyOf(rule, group);
   const key = { project: project._id, rule: rule._id, groupKey };
-  const overlapping = await Incident.findOne({ ...key, lastEventAt: { $gte: group.first } }).sort({ lastEventAt: -1 });
+  const overlapping = await Incident.findOne({ ...key, status: { $nin: CLOSED }, lastEventAt: { $gte: group.first } }).sort({ lastEventAt: -1 });
   if (overlapping) {
     if (group.last <= overlapping.lastEventAt) return;
     const firstEventAt = overlapping.firstEventAt;
