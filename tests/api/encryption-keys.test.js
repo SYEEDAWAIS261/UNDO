@@ -140,8 +140,9 @@ describe('rotating the encryption key', () => {
       expect(value.startsWith(`v2.${ring.currentKeyId}.`)).toBe(true);
       expect(ring.decrypt(value, id)).toBe(secrets[id]);
     }
-    const logs = await AuditLog.find({ action: 'encryption.secrets_reencrypted' }).lean();
-    expect(logs.map((l) => l.details.reencrypted)).toEqual([1, 3, 0]);
+    const logs = await AuditLog.find({ action: 'encryption.rotation_finished' }).sort({ _id: 1 }).lean();
+    expect(logs.map((l) => [l.details.reencrypted, l.details.outcome])).toEqual([[1, 'incomplete'], [3, 'completed'], [0, 'completed']]);
+    expect(await AuditLog.countDocuments({ action: 'encryption.rotation_started' })).toBe(3);
     const everything = JSON.stringify([first, second, third, logs]);
     for (const hidden of [K1, K2, ...Object.values(secrets)]) expect(everything).not.toContain(hidden);
   });
@@ -162,7 +163,8 @@ describe('rotating the encryption key', () => {
     try {
       const report = await rotateSecrets({ ring, apply: true });
       expect(report.stores.apiCredentials.changedMeanwhile).toBe(1);
-      expect(report.complete).toBe(false);
+      // The customer's own new secret is under the current key, so the verification counts it as done.
+      expect(report).toMatchObject({ outcome: 'completed', complete: true });
     } finally {
       ApiCredential.updateOne = original;
     }
@@ -215,7 +217,7 @@ describe('rotating the encryption key', () => {
       expect(test.data).toMatchObject({ ok: true });
       expect(received).toBe(before + 1);
       expect(output).toMatch(/UNDO API is listening/); // proves the log is read
-      expect(output).not.toMatch(/cannot be decrypted|still use a previous/);
+      expect(output).not.toMatch(/stored secret\(s\)/);
     } finally {
       child.kill();
     }
@@ -242,7 +244,9 @@ describe('rotating the encryption key', () => {
     const error = await createClient(api, damaged).ping().catch((e) => e);
     expect(error.status ?? error.httpStatus).toBe(503);
     expect(JSON.stringify(error)).not.toContain(K1);
-    // An API started now warns about them at once, by count only.
+    // An API started now warns about them at once, by count only. The start-up check is quick and
+    // decrypts nothing: it sees the value whose key is missing, while the damaged value, which names
+    // a configured key, only shows as using a previous key. The command above found both.
     const child = spawn(process.execPath, ['apps/api/src/server.js'], {
       env: { PATH: process.env.PATH, NODE_ENV: 'development', PORT: String(4900 + Math.floor(Math.random() * 90)), LOG_LEVEL: 'warn', MONGODB_URI: api.dbUri.toString(), JWT_SECRET: process.env.JWT_SECRET, ENCRYPTION_KEY: K2, ENCRYPTION_PREVIOUS_KEYS: K1, WORKER_INLINE: 'false' },
     });
@@ -250,7 +254,7 @@ describe('rotating the encryption key', () => {
     child.stdout.on('data', (c) => { log += c; });
     child.stderr.on('data', (c) => { log += c; });
     try {
-      await waitFor(() => /2 stored secret\(s\) cannot be decrypted/.test(log), { timeout: 15_000, message: 'the startup warning' }).catch((e) => { throw new Error(`${e.message}. Output: ${log.slice(0, 600)}`); });
+      await waitFor(() => /API: 1 stored secret\(s\) need an encryption key that is not configured/.test(log) && /API: \d+ stored secret\(s\) still use a previous key/.test(log), { timeout: 15_000, message: 'the startup warning' }).catch((e) => { throw new Error(`${e.message}. Output: ${log.slice(0, 600)}`); });
     } finally {
       child.kill();
     }

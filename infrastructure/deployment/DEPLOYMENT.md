@@ -74,11 +74,17 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 1. Back up the database, and keep the old key.
 2. Create a new key with `openssl rand -hex 32`.
 3. Set `ENCRYPTION_KEY` to the new key and `ENCRYPTION_PREVIOUS_KEYS` to the old one. Restart **every** API and worker process. New secrets now use the new key; old ones are still read. A process still running with the old settings would keep creating secrets under the old key, so check that none is left.
-4. Run `npm run keys:rotate` to see what is left, then `npm run keys:rotate -- --apply`. It can be stopped and run again at any time. It prints counts and record ids, never a secret or a key.
+4. Run `npm run keys:rotate` to see what is left, then `npm run keys:rotate -- --apply`. Both decrypt every stored secret. `--apply` re-encrypts in passes and ends with a verification of every secret plus a final count in the database; if new secrets under an older key appear while it runs, it makes another pass (at most 10). Ctrl+C stops it after the record in hand; it can be run again at any time. It prints counts and record ids, never a secret or a key.
 5. Run `npm run keys:rotate` once more, just before removing the old key. Only when it ends with exit code 0 and reports that every secret uses the current key, remove the old key from `ENCRYPTION_PREVIOUS_KEYS` and restart every process.
 6. Keep the old key in your secret manager, not in the configuration, for as long as you keep database backups made before step 4. A restored older backup needs it: add it back to `ENCRYPTION_PREVIOUS_KEYS` and run step 4 again.
 
-If the API logs that stored secrets cannot be decrypted, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists.
+Exit codes of `npm run keys:rotate`: 0 completed, 2 some secrets still use an older key, 1 some cannot be decrypted, the run was stopped or interrupted, the audit log could not be written (nothing was changed), or an option was wrong.
+
+Every `--apply` run writes two entries to the audit log with the same run id: `encryption.rotation_started` before anything changes, and `encryption.rotation_finished` with the outcome (`completed`, `incomplete`, `failed`, `stopped` or `interrupted`). If the started entry cannot be stored, the command changes nothing. If the finished entry cannot be stored, the outcome is still printed and the exit code is unchanged. A started entry without a finished one is a run that was killed outright.
+
+When the API or the worker starts, it warns if stored secrets need a key it does not have, or still use a previous key. That check is quick and decrypts nothing; only `npm run keys:rotate` finds damaged values.
+
+If stored secrets need a key that is not configured, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists. Meanwhile, signed requests with those API keys are answered with 503, and webhook restores are retried for about four minutes, then fail with `WEBHOOK_SECRET_UNAVAILABLE`; nothing is sent to the customer, so request the restore again once the key is back.
 
 **Going back to a version from before 19 December 2026.** That version reads only the older format, with one key. First set `ENCRYPTION_KEY` to the key the old version will use, keep any other key in `ENCRYPTION_PREVIOUS_KEYS`, and run `npm run keys:rotate -- --apply --to-legacy`. Then deploy the older version.
 

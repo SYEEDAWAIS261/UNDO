@@ -5,7 +5,8 @@ import net from 'node:net';
 import shared from '@undo/shared';
 import { Project, WebhookDelivery, WebhookEndpoint } from '../models/index.js';
 import { env } from '../config/env.js';
-import { decryptSecret, encryptSecret, publicId, randomId } from '../utils/crypto.js';
+import { SecretError, decryptSecret, encryptSecret, publicId, randomId } from '../utils/crypto.js';
+import { logger } from '../config/logger.js';
 import { badRequest, notFound } from '../utils/errors.js';
 import { completeRequest, failRequest, leaseRequest, releaseLease, restoreInstruction } from './recovery.service.js';
 
@@ -124,17 +125,28 @@ function post(target, body, headers) {
 
 /**
  * Sends one signed webhook and verifies the signed answer. Redirects are not followed.
- * Returns { ok, result, error, retryable }.
+ * Returns { ok, result, error, retryable, nothingSent }. nothingSent: the signing secret could not be
+ * decrypted, so no request was made.
  */
 async function deliver({ project, endpoint, type, data, attempt, recovery }) {
   const deliveryId = publicId('dlv');
-  const secret = decryptSecret(endpoint.secretEncrypted, endpoint.publicId);
-  const timestamp = String(Math.floor(Date.now() / 1000));
-  const body = JSON.stringify({ type, deliveryId, projectId: project.publicId, createdAt: new Date().toISOString(), ...data });
   const started = Date.now();
   const outcome = { ok: false, retryable: true };
   let httpStatus;
+  let secret;
   try {
+    secret = decryptSecret(endpoint.secretEncrypted, endpoint.publicId);
+  } catch (error) {
+    if (!(error instanceof SecretError)) throw error;
+    // A fault on UNDO's side, such as an encryption key removed too early. Nothing is sent, and the
+    // attempt is recorded like any failed delivery, so a restore is never left waiting for an answer.
+    logger.error({ project: project.publicId, endpoint: endpoint.publicId, code: error.code }, `Webhook signing secret cannot be read: ${error.message}. Add the missing key to ENCRYPTION_PREVIOUS_KEYS`);
+    outcome.nothingSent = true;
+    outcome.error = `UNDO could not read this webhook's signing secret (${error.code}). Nothing was sent`;
+  }
+  const timestamp = String(Math.floor(Date.now() / 1000));
+  const body = JSON.stringify({ type, deliveryId, projectId: project.publicId, createdAt: new Date().toISOString(), ...data });
+  if (!outcome.nothingSent) try {
     const response = await post(endpoint.url, body, {
       [HEADERS.delivery]: deliveryId, [HEADERS.timestamp]: timestamp,
       [HEADERS.signature]: signWebhook({ secret, deliveryId, timestamp, body }),
@@ -193,7 +205,11 @@ export async function deliverRestore({ recovery }, { attempt, isLastAttempt }) {
   });
   if (outcome.ok) { await completeRequest(request, project, outcome.result); return; }
   if (!outcome.retryable || isLastAttempt) {
-    await failRequest(request, project, 'DELIVERY_FAILED', `${outcome.error}. UNDO could not confirm whether anything was written, so check the live record`);
+    if (outcome.nothingSent) {
+      await failRequest(request, project, 'WEBHOOK_SECRET_UNAVAILABLE', 'UNDO could not read the signing secret of this webhook, so nothing was sent and nothing was written. An administrator has to restore the missing encryption key. Then request the restore again');
+    } else {
+      await failRequest(request, project, 'DELIVERY_FAILED', `${outcome.error}. UNDO could not confirm whether anything was written, so check the live record`);
+    }
     return;
   }
   await releaseLease(request, `${outcome.error}. Trying again`);

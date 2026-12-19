@@ -299,6 +299,38 @@ test('profile, password, sessions, notifications and account deletion', async ({
   await expect(page.getByText('not correct')).toBeVisible();
 });
 
+// Regression: on a slower machine (seen on Windows), a filter chosen before the page had rendered
+// the result of Clear was merged into the filters from before Clear, so the export kept the old
+// date range and held only its header row. Here both happen in one task, so the timing is certain.
+test('a filter chosen right after Clear does not bring the cleared filters back into the export', async ({ page }) => {
+  const user = await createUser('Clara Clear', { plan: 'pro' });
+  const project = await createProject(user);
+  await project.undo.captureBatch(Array.from({ length: 33 }, (_, i) => ({ resource: 'product', resourceId: `c${i}`, operation: 'UPDATE', before: { v: i }, after: { v: i + 1 }, status: 'COMMITTED' })));
+  const failed = await project.undo.captureUpdate({ resource: 'product', resourceId: 'f', resourceLabel: 'Failed thing', before: { v: 1 }, after: { v: 2 } });
+  await failed.fail({ reason: 'disk full' });
+  const problems = watch(page);
+  await signIn(page, user);
+  await page.goto('/app/activity?from=2001-01-01&to=2001-02-01');
+  await expect(page.getByText('No changes match these filters')).toBeVisible();
+
+  await page.evaluate((projectId) => {
+    [...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Clear').click();
+    const select = document.querySelector('select[aria-label="Project"]');
+    Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(select, projectId);
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  }, project.id);
+  await expect(page).toHaveURL(new RegExp(`/app/activity\\?projectId=${project.id}$`));
+  await expect(page.getByText('34 changes')).toBeVisible();
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Export CSV' }).click();
+  const csv = readFileSync(await (await download).path(), 'utf8');
+  expect(csv.trim().split('\r\n')).toHaveLength(35);
+  expect(csv).toContain('"FAILED"');
+  expect(csv).toContain(failed.id);
+  expect(problems).toEqual([]);
+});
+
 test('activity filters, search, paging, export and record history', async ({ page }) => {
   const user = await createUser('Adam Activity', { plan: 'pro' });
   const project = await createProject(user);

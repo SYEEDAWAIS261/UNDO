@@ -7,8 +7,10 @@ import { formatNumber, OPERATION_LABEL, timeAgo, formatDate } from '../utils/for
 export function useFilters(defaults = {}) {
   const [params, setParams] = useSearchParams();
   const values = { ...defaults, ...Object.fromEntries(params) };
-  const set = (patch) => setParams((prev) => {
-    const next = new URLSearchParams(prev);
+  // Starts from the address as it is now, not from the last render: the router renders a URL change
+  // later (in a transition), so a change made before that render would bring cleared filters back.
+  const set = (patch) => setParams(() => {
+    const next = new URLSearchParams(window.location.search);
     if (!('page' in patch)) next.delete('page');
     for (const [k, v] of Object.entries(patch)) { if (v === '' || v === null || v === undefined || v === defaults[k]) next.delete(k); else next.set(k, v); }
     return next;
