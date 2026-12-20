@@ -5,7 +5,7 @@ const { serialize, canonicalJson, isEqual, SerializationError } = require('./ser
 const { diff, applyChanges, revertChanges, flattenFields, getPath, hasPath, setPath, unsetPath, isPlainObject, isSafePath } = require('./diff');
 const { redact, isProhibitedField, isFieldIncomplete } = require('./redact');
 const { HEADERS, MAX_CLOCK_SKEW_SECONDS, sha256Hex, signRequest, verifyRequestSignature, signWebhook, verifyWebhookSignature, signWebhookResponse, verifyWebhookResponse, isTimestampFresh } = require('./signing');
-const { OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT } = require('./constants');
+const { OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT, SCOPES, SCOPE_INFO, SCOPE_PRESETS } = require('./constants');
 
 module.exports.serialize = serialize;
 module.exports.canonicalJson = canonicalJson;
@@ -39,3 +39,6 @@ module.exports.EVENT_STATUS = EVENT_STATUS;
 module.exports.RECOVERY_STATUS = RECOVERY_STATUS;
 module.exports.ACTIVE_RECOVERY_STATUSES = ACTIVE_RECOVERY_STATUSES;
 module.exports.RESTORE_RESULT = RESTORE_RESULT;
+module.exports.SCOPES = SCOPES;
+module.exports.SCOPE_INFO = SCOPE_INFO;
+module.exports.SCOPE_PRESETS = SCOPE_PRESETS;

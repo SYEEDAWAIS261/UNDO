@@ -36,23 +36,28 @@ Include `requestId` when you report a problem.
 
 ## Endpoints for applications
 
-| Method and path | Purpose | SDK |
-| --- | --- | --- |
-| `GET /integrations/ping` | Check the keys | `ping()` |
-| `POST /events` | Record a change | `capture()` |
-| `POST /events/batch` | Record up to 500 | `captureBatch()` |
-| `POST /events/{id}/commit`, `/fail`, `/cancel` | Settle an event | `commit()`, `fail()`, `cancel()` |
-| `GET /events` | Search | `reconcile()` uses it |
-| `GET /events/{id}` | One event | `getEvent()` |
-| `GET /resources/{resource}/{resourceId}/history` | History of a record | `getHistory()` |
-| `GET /resources/{resource}/{resourceId}/compare` | Compare versions | `compareVersions()` |
-| `POST /recovery/preview` | Preview a restore | `previewRestore()` |
-| `POST /recovery/requests` | Request a restore | `restore()` |
-| `GET /recovery/requests/{id}` | Status of a restore | `getRestore()` |
-| `POST /incidents` | Open an incident | `createIncident()` |
-| `PUT /integrations` | Register handlers | `syncHandlers()` |
-| `POST /integrations/restores/claim` | Take approved restores | `startRestoreWorker()` |
-| `POST /integrations/restores/{id}/result` | Report a result | `startRestoreWorker()` |
+Each key needs the scope shown. A key without it is refused with `403 INSUFFICIENT_SCOPE`. See [API credentials](/docs/api-credentials) for what each scope allows.
+
+| Method and path | Purpose | SDK | Scope |
+| --- | --- | --- | --- |
+| `GET /integrations/ping` | Check the keys | `ping()` | none |
+| `POST /events` | Record a change | `capture()` | `events:write` |
+| `POST /events/batch` | Record up to 500 | `captureBatch()` | `events:write` |
+| `POST /events/{id}/commit`, `/fail`, `/cancel` | Settle an event | `commit()`, `fail()`, `cancel()` | `events:write` |
+| `GET /events` | Search | `reconcile()` uses it | `history:read`; with `status=PENDING`, `events:write` or `history:read` |
+| `GET /events/{id}`, `/events/{id}/compare` | One event | `getEvent()` | `history:read` |
+| `GET /resources/{resource}/{resourceId}/history` | History of a record | `getHistory()` | `history:read` |
+| `GET /resources/{resource}/{resourceId}/compare` | Compare versions | `compareVersions()` | `history:read` |
+| `POST /recovery/preview` | Preview a restore | `previewRestore()` | `history:read` |
+| `POST /recovery/requests` | Request a restore | `restore()` | `restores:request` and `history:read` |
+| `GET /recovery/requests`, `/recovery/requests/{id}` | Status of restores | `getRestore()` | `history:read` |
+| `POST /recovery/requests/{id}/cancel` | Cancel a restore request | | `restores:request` |
+| `POST /recovery/requests/{id}/approve` | Approve a restore an API key requested | | `restores:approve`, and the project must allow API approval |
+| `GET /incidents`, `/incidents/{id}` | Incidents | | `history:read` |
+| `POST /incidents` | Open an incident | `createIncident()` | `incidents:write` |
+| `PUT /integrations` | Register handlers | `syncHandlers()` | `restores:handle` |
+| `POST /integrations/restores/claim` | Take approved restores | `startRestoreWorker()` | `restores:handle` |
+| `POST /integrations/restores/{id}/result` | Report a result | `startRestoreWorker()` | `restores:handle` |
 
 ## Paging
 

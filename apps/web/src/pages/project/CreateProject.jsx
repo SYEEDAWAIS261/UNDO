@@ -38,7 +38,11 @@ export default function CreateProject() {
           <div className="form-actions"><Button type="submit" disabled={form.busy || !user.emailVerified}>{form.busy ? 'Creating…' : 'Create project'}</Button><Link className="btn btn-outline" to="/app/projects">Cancel</Link></div>
         </form>
       </div>
-      {created && <SecretsDialog show title={`Keys for ${created.project.name}`} secrets={credentialSecrets(created.credential)} onClose={() => navigate(`/app/projects/${created.project.id}`)} />}
+      {created && (
+        <SecretsDialog show title={`Keys for ${created.project.name}`} secrets={credentialSecrets(created.credential)} onClose={() => navigate(`/app/projects/${created.project.id}`)}>
+          <p className="mb-0">This key can record changes, apply restores, read history, request restores and report incidents. It cannot approve restores. You can create keys with fewer or other permissions on the API keys page.</p>
+        </SecretsDialog>
+      )}
     </>
   );
 }

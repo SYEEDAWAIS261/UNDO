@@ -1283,7 +1283,7 @@
           "Credentials"
         ],
         "summary": "Create an API key",
-        "description": "The secret key is returned once, in this response.",
+        "description": "The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later.",
         "operationId": "post_projects_id_credentials",
         "security": [
           {
@@ -1324,6 +1324,22 @@
                         "type": "null"
                       }
                     ]
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "events:write",
+                        "restores:handle",
+                        "history:read",
+                        "restores:request",
+                        "restores:approve",
+                        "incidents:write"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -1363,7 +1379,7 @@
           "Credentials"
         ],
         "summary": "Replace an API key",
-        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately.",
+        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key's scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING.",
         "operationId": "post_projects_id_credentials_rotate",
         "security": [
           {
@@ -1397,6 +1413,22 @@
                     "type": "integer",
                     "minimum": 0,
                     "maximum": 10080
+                  },
+                  "scopes": {
+                    "minItems": 1,
+                    "maxItems": 12,
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "events:write",
+                        "restores:handle",
+                        "history:read",
+                        "restores:request",
+                        "restores:approve",
+                        "incidents:write"
+                      ]
+                    }
                   }
                 },
                 "required": [
@@ -2940,13 +2972,14 @@
           "Events"
         ],
         "summary": "Record a change",
-        "description": "Events start as PENDING unless `status` is COMMITTED. Repeating a request with the same `idempotencyKey` returns the original event with `duplicate: true`. An update without differences returns `skipped: true`.\n\nNeeds a signed API request. The SDK signs requests for you.",
+        "description": "Events start as PENDING unless `status` is COMMITTED. Repeating a request with the same `idempotencyKey` returns the original event with `duplicate: true`. An update without differences returns `skipped: true`.\n\nNeeds a signed API request. The SDK signs requests for you.\n\nAPI key scopes: events:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_events",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "events:write",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -3096,7 +3129,7 @@
           "Events"
         ],
         "summary": "Search activity",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read; with status=PENDING, events:write or history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_events",
         "security": [
           {
@@ -3106,6 +3139,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read; with status=PENDING, events:write or history:read",
         "parameters": [
           {
             "name": "projectId",
@@ -3308,13 +3342,14 @@
           "Events"
         ],
         "summary": "Record up to 500 changes",
-        "description": "Each item succeeds or fails on its own. Check `ok` on every result.\n\nNeeds a signed API request. The SDK signs requests for you.",
+        "description": "Each item succeeds or fails on its own. Check `ok` on every result.\n\nNeeds a signed API request. The SDK signs requests for you.\n\nAPI key scopes: events:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_events_batch",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "events:write",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -3479,7 +3514,7 @@
           "Events"
         ],
         "summary": "Confirm that the database write succeeded",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: events:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_events_id_commit",
         "security": [
           {
@@ -3489,6 +3524,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "events:write",
         "parameters": [
           {
             "name": "id",
@@ -3546,7 +3582,7 @@
           "Events"
         ],
         "summary": "Record that the database write failed",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: events:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_events_id_fail",
         "security": [
           {
@@ -3556,6 +3592,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "events:write",
         "parameters": [
           {
             "name": "id",
@@ -3613,7 +3650,7 @@
           "Events"
         ],
         "summary": "Record that the write was abandoned",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: events:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_events_id_cancel",
         "security": [
           {
@@ -3623,6 +3660,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "events:write",
         "parameters": [
           {
             "name": "id",
@@ -3845,7 +3883,7 @@
           "Events"
         ],
         "summary": "One event with its changes",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_events_id",
         "security": [
           {
@@ -3855,6 +3893,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "id",
@@ -3896,7 +3935,7 @@
           "Events"
         ],
         "summary": "Before, after and current values of an event",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_events_id_compare",
         "security": [
           {
@@ -3906,6 +3945,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "id",
@@ -3947,7 +3987,7 @@
           "History"
         ],
         "summary": "Version history of one record",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_resources_resource_resourceId_history",
         "security": [
           {
@@ -3957,6 +3997,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "resource",
@@ -4051,7 +4092,7 @@
           "History"
         ],
         "summary": "Compare two versions of one record",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_resources_resource_resourceId_compare",
         "security": [
           {
@@ -4061,6 +4102,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "resource",
@@ -4142,7 +4184,7 @@
           "Recovery"
         ],
         "summary": "See what a restore would change",
-        "description": "Nothing is written. `mode: \"fields\"` covers the fields this event changed; `mode: \"record\"` returns the whole record to this version.\n\nAccepts a signed-in user or a signed API request.",
+        "description": "Nothing is written. `mode: \"fields\"` covers the fields this event changed; `mode: \"record\"` returns the whole record to this version.\n\nAccepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_recovery_preview",
         "security": [
           {
@@ -4152,6 +4194,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -4229,7 +4272,7 @@
           "Recovery"
         ],
         "summary": "Request a restore",
-        "description": "Send the `currentVersion` from the preview as `expectedVersion`. The request waits for approval.\n\nAccepts a signed-in user or a signed API request.",
+        "description": "Send the `currentVersion` from the preview as `expectedVersion`. The request waits for approval.\n\nAccepts a signed-in user or a signed API request.\n\nAPI key scopes: restores:request and history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_recovery_requests",
         "security": [
           {
@@ -4239,6 +4282,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:request and history:read",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -4333,7 +4377,7 @@
           "Recovery"
         ],
         "summary": "Restore requests",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_recovery_requests",
         "security": [
           {
@@ -4343,6 +4387,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "page",
@@ -4423,7 +4468,7 @@
           "Recovery"
         ],
         "summary": "One restore request",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_recovery_requests_id",
         "security": [
           {
@@ -4433,6 +4478,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "id",
@@ -4474,7 +4520,7 @@
           "Recovery"
         ],
         "summary": "Approve a restore",
-        "description": "API keys can approve only when the project setting \"Allow API approval\" is on. If the record changed since the request, the result has status CONFLICT and nothing is written.\n\nAccepts a signed-in user or a signed API request.",
+        "description": "API keys can approve only when the project setting \"Allow API approval\" is on. If the record changed since the request, the result has status CONFLICT and nothing is written.\n\nAccepts a signed-in user or a signed API request.\n\nAPI key scopes: restores:approve. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_recovery_requests_id_approve",
         "security": [
           {
@@ -4484,6 +4530,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:approve",
         "parameters": [
           {
             "name": "id",
@@ -4525,7 +4572,7 @@
           "Recovery"
         ],
         "summary": "Cancel a restore that has not started",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: restores:request. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_recovery_requests_id_cancel",
         "security": [
           {
@@ -4535,6 +4582,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:request",
         "parameters": [
           {
             "name": "id",
@@ -4623,7 +4671,7 @@
           "Incidents"
         ],
         "summary": "Incidents",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_incidents",
         "security": [
           {
@@ -4633,6 +4681,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "page",
@@ -4716,13 +4765,14 @@
           "Incidents"
         ],
         "summary": "Open an incident from your own monitoring",
-        "description": "Needs a signed API request. The SDK signs requests for you.",
+        "description": "Needs a signed API request. The SDK signs requests for you.\n\nAPI key scopes: incidents:write. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_incidents",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "incidents:write",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -4820,7 +4870,7 @@
           "Incidents"
         ],
         "summary": "One incident with affected records",
-        "description": "Accepts a signed-in user or a signed API request.",
+        "description": "Accepts a signed-in user or a signed API request.\n\nAPI key scopes: history:read. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "get_incidents_id",
         "security": [
           {
@@ -4830,6 +4880,7 @@
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "history:read",
         "parameters": [
           {
             "name": "id",
@@ -5199,13 +5250,14 @@
           "Integrations"
         ],
         "summary": "Check API credentials",
-        "description": "Needs a signed API request. The SDK signs requests for you.",
+        "description": "Needs a signed API request. The SDK signs requests for you.\n\nAPI key scopes: none. Any active API key can call it.",
         "operationId": "get_integrations_ping",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "none: any active API key",
         "parameters": [],
         "responses": {
           "200": {
@@ -5237,13 +5289,14 @@
           "Integrations"
         ],
         "summary": "Register the resources this application can restore",
-        "description": "Replaces the list registered earlier by the SDK. Resources added in the dashboard are kept.\n\nNeeds a signed API request. The SDK signs requests for you.",
+        "description": "Replaces the list registered earlier by the SDK. Resources added in the dashboard are kept.\n\nNeeds a signed API request. The SDK signs requests for you.\n\nAPI key scopes: restores:handle. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "put_integrations",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:handle",
         "parameters": [],
         "requestBody": {
           "required": true,
@@ -5329,13 +5382,14 @@
           "Integrations"
         ],
         "summary": "Take approved restores to apply",
-        "description": "For projects that use the SDK worker. Each restore is leased for 60 seconds. Report the result before the lease ends.\n\nNeeds a signed API request. The SDK signs requests for you.",
+        "description": "For projects that use the SDK worker. Each restore is leased for 60 seconds. Report the result before the lease ends.\n\nNeeds a signed API request. The SDK signs requests for you.\n\nAPI key scopes: restores:handle. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_integrations_restores_claim",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:handle",
         "parameters": [],
         "responses": {
           "200": {
@@ -5367,13 +5421,14 @@
           "Integrations"
         ],
         "summary": "Report the result of a restore",
-        "description": "Needs a signed API request. The SDK signs requests for you.",
+        "description": "Needs a signed API request. The SDK signs requests for you.\n\nAPI key scopes: restores:handle. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_integrations_restores_id_result",
         "security": [
           {
             "signedRequest": []
           }
         ],
+        "x-undo-scopes": "restores:handle",
         "parameters": [
           {
             "name": "id",

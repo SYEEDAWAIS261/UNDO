@@ -279,17 +279,20 @@ describe('approval rules', () => {
   });
 
   it('never lets an API key approve unless the owner turned it on', async () => {
+    // Approving needs a key made for it: the project's default key cannot approve (see scopes.test.js).
+    const credential = (await account.post(`/projects/${project.id}/credentials`, { name: 'Automation', scopes: [...shared.SCOPE_PRESETS.developer, 'restores:approve'] }).expect(201)).body.data;
+    const approver = connect({ ...project, credential });
     const doc = await products.create(laptop(), admin);
     await products.update(doc._id, { price: 1 }, admin);
     const event = await latest(doc);
-    const waiting = await undo.restore({ eventId: event.id });
+    const waiting = await approver.restore({ eventId: event.id });
     expect(waiting.status).toBe('PENDING_APPROVAL');
-    await expect(undo.http.request('POST', `/recovery/requests/${waiting.id}/approve`, { body: {} })).rejects.toMatchObject({ code: 'API_APPROVAL_DISABLED' });
+    await expect(approver.http.request('POST', `/recovery/requests/${waiting.id}/approve`, { body: {} })).rejects.toMatchObject({ code: 'API_APPROVAL_DISABLED' });
     expect((await Product.findById(doc._id)).price).toBe(1);
     await account.post(`/recovery/requests/${waiting.id}/cancel`).expect(200);
 
     await account.patch(`/projects/${project.id}`, { allowApiApproval: true }).expect(200);
-    expect((await undo.restore({ eventId: event.id })).status).toBe('QUEUED');
+    expect((await approver.restore({ eventId: event.id })).status).toBe('QUEUED');
     await undo.runPendingRestores();
     expect((await Product.findById(doc._id)).price).toBe(85000);
   });

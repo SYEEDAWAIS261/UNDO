@@ -1,3 +1,4 @@
+import shared from '@undo/shared';
 import { define, publicIdField, ref } from './helpers.js';
 
 export const Project = define('Project', {
@@ -46,6 +47,16 @@ export const ApiCredential = define('ApiCredential', {
   createdBy: ref('User'),
   revokedAt: Date,
   rotatedFrom: String,
+  /**
+   * What the key may do. Missing (not empty) on keys created before scopes existed: those keep every
+   * scope. `default: undefined` keeps it missing, as Mongoose would otherwise store an empty list.
+   * Fixed at creation: a rotation can keep or drop scopes, never add them.
+   */
+  scopes: { type: [{ type: String, enum: shared.SCOPES }], default: undefined, immutable: true },
+  /** The most recent request refused for a missing scope, shown in the dashboard. */
+  lastDenied: { scope: String, route: String, at: Date },
+  /** When each scope was last refused and audited. Limits the audit log to one entry per scope per hour. */
+  deniedAt: { type: Map, of: Date, default: undefined },
 });
 
 /** Used request nonces. The unique index is what rejects a replay. */

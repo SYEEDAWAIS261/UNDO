@@ -2,7 +2,8 @@
 // checks each result after a reload or through the API rather than trusting the message shown.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
-import { call, createProject, createUser, linkFromOutbox, newEmail, PASSWORD, signIn, toast, watch, withDatabase } from './helpers.js';
+import { createRequire } from 'node:module';
+import { API, call, createProject, createUser, linkFromOutbox, newEmail, PASSWORD, signIn, toast, watch, withDatabase } from './helpers.js';
 
 const dialog = (page) => page.getByRole('dialog');
 const row = (page, text) => page.getByRole('row').filter({ hasText: text });
@@ -297,6 +298,83 @@ test('profile, password, sessions, notifications and account deletion', async ({
   problems.length = 0;
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByText('not correct')).toBeVisible();
+});
+
+const { Undo } = createRequire(import.meta.url)('@undo/sdk');
+const keysFrom = async (page) => Object.fromEntries((await dialog(page).locator('.code code').innerText()).trim().split('\n').map((line) => line.split('=')));
+
+test('API key permissions: presets, a custom choice, older keys, narrowing rotation and refusals', async ({ page }) => {
+  const user = await createUser('Kim Keys', { plan: 'pro' });
+  const project = await createProject(user);
+  const problems = watch(page);
+  await signIn(page, user);
+  await page.goto(`/app/projects/${project.id}/credentials`);
+  await expect(row(page, 'Default key')).toContainText('Record changes, Apply restores, Read history, Request restores, Report incidents');
+  await expect(row(page, 'Default key')).not.toContainText('Approve restores');
+
+  // The recommended preset is chosen unless the owner picks another.
+  await page.getByRole('button', { name: 'New key' }).click();
+  await dialog(page).getByLabel('Name').fill('Backend');
+  await expect(dialog(page).getByLabel('Application connector (recommended)')).toBeChecked();
+  await dialog(page).getByRole('button', { name: 'Create key' }).click();
+  await expect(dialog(page).getByText('Permissions: Record changes, Apply restores.')).toBeVisible();
+  const backend = await keysFrom(page);
+  await page.getByRole('button', { name: 'I have saved the secret' }).click();
+  await expect(row(page, 'Backend')).toContainText('Record changes, Apply restores');
+  await expect(row(page, 'Backend')).toContainText(`undo_sk_…${backend.UNDO_SECRET_KEY.slice(-4)}`);
+  await expect(row(page, 'Backend')).not.toContainText('Read history');
+
+  // Custom: nothing chosen cannot be saved; Approve restores warns while the project does not allow it.
+  await page.getByRole('button', { name: 'New key' }).click();
+  await dialog(page).getByLabel('Name').fill('Automation');
+  await dialog(page).getByLabel('Custom').check();
+  await expect(dialog(page).getByText('Choose at least one permission.')).toBeVisible();
+  await expect(dialog(page).getByRole('button', { name: 'Create key' })).toBeDisabled();
+  await dialog(page).getByLabel('Approve restores').check();
+  await expect(dialog(page).getByText('does not allow API approval yet')).toBeVisible();
+  await dialog(page).getByLabel('Read history').check();
+  await dialog(page).getByRole('button', { name: 'Create key' }).click();
+  await expect(dialog(page).getByText('Permissions: Read history, Approve restores.')).toBeVisible();
+  await page.getByRole('button', { name: 'I have saved the secret' }).click();
+  await expect(row(page, 'Automation')).toContainText('Read history, Approve restores');
+
+  // A key from before permissions existed is shown as full access.
+  await withDatabase(async (db) => {
+    const { _id } = await db.collection('projects').findOne({ publicId: project.id });
+    const { modifiedCount } = await db.collection('apicredentials').updateOne({ project: _id, name: 'Default key' }, { $unset: { scopes: '' } });
+    expect(modifiedCount).toBe(1);
+  });
+  await page.reload();
+  await expect(row(page, 'Default key')).toContainText('Full access');
+
+  // Rotation offers only the old key's permissions, and narrowing works.
+  await row(page, 'Backend').getByRole('button', { name: 'Rotate' }).click();
+  await expect(dialog(page).getByLabel('Record changes')).toBeChecked();
+  await expect(dialog(page).getByLabel('Read history')).toHaveCount(0);
+  await dialog(page).getByLabel('Apply restores').uncheck();
+  await dialog(page).getByLabel('The old key').selectOption('0');
+  await dialog(page).getByRole('button', { name: 'Create new key' }).click();
+  await expect(dialog(page).getByText('Permissions: Record changes.')).toBeVisible();
+  await page.getByRole('button', { name: 'I have saved the secret' }).click();
+  const current = page.getByRole('row').filter({ hasText: 'Backend' }).filter({ hasText: 'Active' });
+  await expect(current).toContainText('Record changes');
+  await expect(current).not.toContainText('Apply restores');
+
+  // A key that lacks a permission is refused, and its row says so.
+  await expect(page.getByRole('row').filter({ hasText: 'Backend' }).filter({ hasText: 'Revoked' })).toHaveCount(1);
+  const narrow = new Undo({ projectId: project.id, publicKey: backend.UNDO_PUBLIC_KEY, secretKey: backend.UNDO_SECRET_KEY, baseUrl: API, maxRetries: 0 });
+  await expect(narrow.ping()).rejects.toMatchObject({ code: 'CREDENTIAL_REVOKED' });
+  await page.getByRole('button', { name: 'New key' }).click();
+  await dialog(page).getByLabel('Name').fill('Recorder');
+  await dialog(page).getByRole('button', { name: 'Create key' }).click();
+  const recorder = await keysFrom(page);
+  await page.getByRole('button', { name: 'I have saved the secret' }).click();
+  const client = new Undo({ projectId: project.id, publicKey: recorder.UNDO_PUBLIC_KEY, secretKey: recorder.UNDO_SECRET_KEY, baseUrl: API, maxRetries: 0 });
+  await expect(client.getHistory({ resource: 'product', resourceId: 'p1' })).rejects.toMatchObject({ status: 403, code: 'INSUFFICIENT_SCOPE' });
+  await page.reload();
+  await expect(row(page, 'Recorder')).toContainText('Refused a request that needs Read history');
+  expect(await page.content()).not.toContain(recorder.UNDO_SECRET_KEY);
+  expect(problems).toEqual([]);
 });
 
 // Regression: on a slower machine (seen on Windows), a filter chosen before the page had rendered

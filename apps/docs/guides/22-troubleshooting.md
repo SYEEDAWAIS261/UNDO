@@ -10,6 +10,7 @@ UNDO has not received a correctly signed request. Run `await undo.ping()` and re
 | `INVALID_CREDENTIALS` | The public key |
 | `INVALID_SIGNATURE` | The secret key. A proxy that changes the path or the body also breaks the signature |
 | `TIMESTAMP_OUT_OF_RANGE` | The clock of your server. Turn on time synchronization |
+| `INSUFFICIENT_SCOPE` | The key lacks a permission for that call. The message names it. Create a key with it, or rotate this one into a narrower one if the call is not needed |
 
 ## Events stay "Not confirmed"
 

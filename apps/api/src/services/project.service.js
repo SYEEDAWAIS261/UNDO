@@ -4,13 +4,15 @@ import {
 import { inTransaction } from '../config/database.js';
 import { enqueue } from '../jobs/queue.js';
 import { encryptSecret, randomId } from '../utils/crypto.js';
-import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
+import { badRequest, conflict, forbidden, notFound, unprocessable } from '../utils/errors.js';
 import { administeredOrganizations, projectOwnerIds } from './access.service.js';
 import { audit } from './audit.service.js';
 import { connectionStatus } from './connection.service.js';
 import { DEFAULT_RULES } from './detection.service.js';
 import { notify } from './notification.service.js';
 import { assertPlanFeature, assertPlanLimit, organizationPlan } from './usage.service.js';
+import shared from '@undo/shared';
+import { effectiveScopes, isLegacyCredential } from './scope.service.js';
 
 const PURGE_AFTER_DAYS = 30;
 
@@ -45,7 +47,8 @@ export async function createProject(auth, input, req) {
     return created;
   });
   await DetectionRule.insertMany(DEFAULT_RULES.slice(0, plan.limits.detectionRules ?? undefined).map((r) => ({ ...r, project: project._id })));
-  const credential = await createCredential(project, { name: 'Default key', createdBy: auth.user._id });
+  // Everything a developer's own backend uses, except approving restores, which needs a key made for it.
+  const credential = await createCredential(project, { name: 'Default key', createdBy: auth.user._id, scopes: shared.SCOPE_PRESETS.developer });
   await audit({ action: 'project.created', auth, project: project._id, organization: organization._id, target: project.publicId, req });
   return { project: serializeProject(project, 'owner'), credential };
 }
@@ -105,13 +108,20 @@ export const serializeCredential = (c) => ({
   status: c.status === 'active' && c.expiresAt && c.expiresAt <= new Date() ? 'expired' : c.status,
   expiresAt: c.expiresAt || null, lastUsedAt: c.lastUsedAt || null, useCount: c.useCount,
   createdAt: c.createdAt, revokedAt: c.revokedAt || null, rotatedFrom: c.rotatedFrom || null,
+  scopes: effectiveScopes(c), legacy: isLegacyCredential(c),
+  lastDenied: c.lastDenied?.at ? { scope: c.lastDenied.scope, route: c.lastDenied.route, at: c.lastDenied.at } : null,
 });
 
-/** The secret is part of this return value only. It cannot be read back later. */
-export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom }) {
+/**
+ * The secret is part of this return value only. It cannot be read back later.
+ * `scopes` is required: every key made from now on carries an explicit list.
+ */
+export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom, scopes }) {
+  if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !shared.SCOPES.includes(s))) throw new TypeError('createCredential needs a list of known scopes');
   const secretKey = `undo_sk_${randomId(40)}`;
   const credential = new ApiCredential({
     project: project._id, name, expiresAt, createdBy, rotatedFrom, publicKey: `undo_pk_${randomId(24)}`, secretLast4: secretKey.slice(-4),
+    scopes: shared.SCOPES.filter((s) => scopes.includes(s)),
   });
   credential.secretEncrypted = encryptSecret(secretKey, credential.publicId);
   await credential.save();
@@ -124,8 +134,9 @@ export async function addCredential(project, input, { auth, req }) {
   if (await ApiCredential.countDocuments({ project: project._id, status: 'active' }) >= MAX_ACTIVE_KEYS) {
     throw conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
   }
-  const created = await createCredential(project, { ...input, createdBy: auth.user._id });
-  await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req });
+  // Without a choice, a new key gets the smallest useful set: recording changes and applying restores.
+  const created = await createCredential(project, { ...input, scopes: input.scopes || shared.SCOPE_PRESETS.connector, createdBy: auth.user._id });
+  await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req, details: { scopes: created.scopes } });
   return created;
 }
 
@@ -133,11 +144,18 @@ export async function addCredential(project, input, { auth, req }) {
  * Creates a replacement key. The old one keeps working for `graceMinutes`, so applications can be
  * updated without downtime. Zero stops it immediately.
  */
-export async function rotateCredential(project, { credentialId, graceMinutes }, { auth, req }) {
+export async function rotateCredential(project, { credentialId, graceMinutes, scopes }, { auth, req }) {
   const old = await ApiCredential.findOne({ publicId: credentialId, project: project._id });
   if (!old) throw notFound('API key');
   if (old.status !== 'active') throw conflict('CREDENTIAL_REVOKED', 'This key is already revoked');
-  const created = await createCredential(project, { name: old.name, createdBy: auth.user._id, rotatedFrom: old.publicId });
+  // A replacement keeps the old key's scopes or fewer, never more. A key from before scopes holds all
+  // of them, so its replacement can keep all of them, now as an explicit list.
+  const held = effectiveScopes(old);
+  const added = (scopes || held).filter((s) => !held.includes(s));
+  if (added.length) {
+    throw unprocessable('SCOPE_WIDENING', `A replacement key can keep or drop permissions, never add them. The old key does not have: ${added.join(', ')}. Create a new key instead`, { added });
+  }
+  const created = await createCredential(project, { name: old.name, createdBy: auth.user._id, rotatedFrom: old.publicId, scopes: scopes || held });
   if (graceMinutes > 0) {
     const end = new Date(Date.now() + graceMinutes * 60_000);
     if (!old.expiresAt || old.expiresAt > end) old.expiresAt = end;
@@ -146,7 +164,7 @@ export async function rotateCredential(project, { credentialId, graceMinutes }, 
     old.revokedAt = new Date();
   }
   await old.save();
-  await credentialChanged(project, 'credential.rotated', `API key "${old.name}" was rotated`, old.publicId, { auth, req });
+  await credentialChanged(project, 'credential.rotated', `API key "${old.name}" was rotated`, old.publicId, { auth, req, details: { scopes: created.scopes, previousScopes: held, replacement: created.id } });
   return { credential: created, previous: serializeCredential(old) };
 }
 
@@ -159,8 +177,8 @@ export async function revokeCredential(project, credentialId, { auth, req }) {
   return serializeCredential(credential);
 }
 
-async function credentialChanged(project, action, title, target, { auth, req }) {
-  await audit({ category: 'security', action, auth, project: project._id, target, req });
+async function credentialChanged(project, action, title, target, { auth, req, details }) {
+  await audit({ category: 'security', action, auth, project: project._id, target, details, req });
   await notify({
     users: await projectOwnerIds(project), project, type: 'credential.changed', title: `${title} in ${project.name}`,
     body: `Changed by ${auth.user.name}.`, link: `/app/projects/${project.publicId}/credentials`,

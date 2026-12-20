@@ -15,6 +15,7 @@ This guide says exactly what UNDO needs from an application that already exists,
 | A replica set or Atlas cluster, strongly recommended | The change and its history entry are then stored in one transaction. Without it, history is confirmed after the write, and a crash can leave an entry to settle with `undo.reconcile()` |
 | Two more collections in the application's database | `undo_outbox` (sent items are kept 7 days) and `undo_restore_ledger` (90 days), created automatically. The database user needs the right to create collections and indexes |
 | Five values in the backend's environment | `UNDO_API_URL`, `UNDO_PROJECT_ID`, `UNDO_PUBLIC_KEY`, `UNDO_SECRET_KEY`, and `UNDO_WEBHOOK_SECRET` only for webhook delivery |
+| An API key with the right permissions | The adapter needs only **Record changes** and **Apply restores**: create a key with the *Application connector* permissions for it. Add Read history only if the backend itself reads history or requests restores |
 
 ## 1. What has to be found out
 

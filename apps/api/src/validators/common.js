@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { NOTIFICATION_TYPES } from '../models/index.js';
+import shared from '@undo/shared';
 
 const trimmed = (max) => z.string().trim().min(1, 'is required').max(max);
 
@@ -88,6 +89,10 @@ export const projectCreate = z.object({
   name: trimmed(80), description: z.string().trim().max(500).default(''), environment, integrationType: integrationType.default('sdk'),
   organizationId: z.string().max(64).optional(),
 });
+/** A key's scopes: at least one, only known names. Repeats are dropped and the order is made canonical. */
+export const scopeList = z.array(z.enum(shared.SCOPES)).min(1, 'Choose at least one permission').max(shared.SCOPES.length * 2)
+  .transform((list) => shared.SCOPES.filter((s) => list.includes(s)));
+
 export const projectUpdate = z.object({
   name: trimmed(80), description: z.string().trim().max(500), environment, integrationType,
   retentionDays: z.number().int().min(1).max(3650),

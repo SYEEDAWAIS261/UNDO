@@ -37,6 +37,7 @@ Choose `closed` for data that must always have a history, and `open` when availa
 | 401 | `TIMESTAMP_OUT_OF_RANGE` | Your server's clock is more than 5 minutes off |
 | 401 | `REPLAY_DETECTED` | The same signed request was sent twice |
 | 402 | `USAGE_LIMIT_EXCEEDED` | The monthly events are used up |
+| 403 | `INSUFFICIENT_SCOPE` | The key lacks a permission. `details` names it. See [API credentials](/docs/api-credentials) |
 | 404 | `NOT_FOUND` | It does not exist, or it belongs to another project |
 | 409 | `VERSION_CONFLICT`, `NEWER_CHANGES`, `RECOVERY_IN_PROGRESS` | See [granular recovery](/docs/granular-recovery) |
 | 409 | `EVENT_ALREADY_SETTLED` | The event already has another final status |

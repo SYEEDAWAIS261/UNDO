@@ -106,6 +106,7 @@ Defects 38 and 39 have regression tests. The paths in 40 were confirmed by a run
 - **TechnoZ:** its source code has not been seen. The adapter is tested with a model shop, not with TechnoZ.
 - **SDK:** not published to npm. `npm run pack:sdk` creates installable files.
 - **Load:** no load test was made.
+- **API keys** could do everything their project allows. *Resolved on 20 December 2026 by Phase 1, step B: each key now has scopes; keys made before keep full access. See "Permissions" in the API credentials guide.*
 - **Rate limits** are counted per API process.
 - **Private fields** are recognized by name, not by content.
 - **Plan limits** for members and detection rules could in theory be passed by simultaneous requests.

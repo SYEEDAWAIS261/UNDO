@@ -158,7 +158,10 @@ describe('restore approval', () => {
   it('does not let an API key approve a restore that a person requested', async () => {
     const f = await fixture();
     await f.owner.patch(`/projects/${f.project.id}`, { allowApiApproval: true }).expect(200);
-    await expect(f.undo.http.request('POST', `/recovery/requests/${f.requestId}/approve`, { body: {} })).rejects.toMatchObject({ status: 403 });
+    // A key that may approve, so the refusal below comes from this rule and not from a missing scope.
+    const credential = (await f.owner.post(`/projects/${f.project.id}/credentials`, { name: 'Approver', scopes: ['restores:approve'] }).expect(201)).body.data;
+    const approver = createClient(api, { ...f.project, credential });
+    await expect(approver.http.request('POST', `/recovery/requests/${f.requestId}/approve`, { body: {} })).rejects.toMatchObject({ status: 403, code: 'REQUESTED_BY_PERSON' });
     expect((await f.owner.get(`/recovery/requests/${f.requestId}`)).body.data.status).toBe('PENDING_APPROVAL');
   });
 

@@ -74,7 +74,7 @@ export function CodeBlock({ code }) {
 }
 
 /** Confirmation dialog. `confirmText` makes the person type something before continuing. */
-export function ConfirmDialog({ show, title, children, confirmLabel, tone = 'primary', busy, confirmText, onConfirm, onClose }) {
+export function ConfirmDialog({ show, title, children, confirmLabel, tone = 'primary', busy, disabled, confirmText, onConfirm, onClose }) {
   const [typed, setTyped] = useState('');
   const close = () => { setTyped(''); onClose(); };
   return (
@@ -91,14 +91,14 @@ export function ConfirmDialog({ show, title, children, confirmLabel, tone = 'pri
       </Modal.Body>
       <Modal.Footer>
         <Button variant="outline" onClick={close}>Keep as is</Button>
-        <Button variant={tone} disabled={busy || (confirmText && typed !== confirmText)} onClick={() => onConfirm(typed)}>{busy ? 'Working…' : confirmLabel}</Button>
+        <Button variant={tone} disabled={busy || disabled || (confirmText && typed !== confirmText)} onClick={() => onConfirm(typed)}>{busy ? 'Working…' : confirmLabel}</Button>
       </Modal.Footer>
     </Modal>
   );
 }
 
 /** Shows new keys once. Closing needs a deliberate click, because they cannot be shown again. */
-export function SecretsDialog({ show, title, secrets, onClose }) {
+export function SecretsDialog({ show, title, secrets, onClose, children }) {
   const env = secrets.map((s) => `${s.env}=${s.value}`).join('\n');
   return (
     <Modal show={show} onHide={onClose} backdrop="static" keyboard={false} centered size="lg" aria-labelledby="secrets-title">
@@ -106,6 +106,7 @@ export function SecretsDialog({ show, title, secrets, onClose }) {
       <Modal.Body>
         <div className="form-stack">
           <Note tone="warn">Copy the secret now. It is stored encrypted and cannot be shown again. Keep it on your server, never in browser code.</Note>
+          {children}
           {secrets.map((s) => <div key={s.env}><div className="form-label">{s.label}</div><CopyField value={s.value} label={`Copy ${s.label.toLowerCase()}`} /></div>)}
           <div><div className="form-label">As environment variables</div><CodeBlock code={env} /></div>
         </div>

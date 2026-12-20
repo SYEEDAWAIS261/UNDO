@@ -39,7 +39,7 @@ export default function ProjectSettings() {
       <SettingsForm title="Recovery" schema={recovery} values={{ approval: s.approval, allowApiApproval: s.allowApiApproval }}>{(form) => (
         <>
           <Field form={form} name="approval" label="Who can approve restores" as="select"><option value="owner">Project owners</option><option value="member">Project owners and members</option><option value="two_person">An owner other than the person who asked (Business plan)</option></Field>
-          <Check form={form} name="allowApiApproval" label="Let API keys approve their own restores" hint="Off by default. Turn it on only for an automation you control: code with your secret key can then restore data without a person looking at it." />
+          <Check form={form} name="allowApiApproval" label="Let API keys approve their own restores" hint="Off by default. Turn it on only for an automation you control: code with your secret key can then restore data without a person looking at it. The key also needs the Approve restores permission, which no key has unless you choose it." />
           {form.watch('allowApiApproval') && <Note tone="warn">Restores requested by your own code will be written without human approval. Conflict checks still apply.</Note>}
         </>
       )}</SettingsForm>

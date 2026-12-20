@@ -13,6 +13,18 @@ const NOTE = {
   'user-or-credential': 'Accepts a signed-in user or a signed API request.',
 };
 
+/** The scopes an API key needs, as the route declares them: a list (all), anyOf, or a described condition. */
+function describeScopes(scopes) {
+  if (Array.isArray(scopes)) return scopes.length ? scopes.join(' and ') : 'none: any active API key';
+  if (scopes.anyOf) return scopes.anyOf.join(' or ');
+  return scopes.describe;
+}
+function scopeNote(scopes) {
+  if (scopes === undefined) return false;
+  if (Array.isArray(scopes) && !scopes.length) return 'API key scopes: none. Any active API key can call it.';
+  return `API key scopes: ${describeScopes(scopes)}. A key without them is refused with 403 INSUFFICIENT_SCOPE.`;
+}
+
 const json = (schema) => {
   const { $schema: _omit, ...rest } = z.toJSONSchema(schema, { io: 'input', unrepresentable: 'any' });
   return rest;
@@ -33,9 +45,10 @@ export function buildOpenApi(routes, { serverUrl = '/api/v1' } = {}) {
     paths[path][route.method] = {
       tags: [route.tag],
       summary: route.summary,
-      description: [route.description, NOTE[route.auth]].filter(Boolean).join('\n\n') || undefined,
+      description: [route.description, NOTE[route.auth], scopeNote(route.scopes)].filter(Boolean).join('\n\n') || undefined,
       operationId: `${route.method}_${route.path.replace(/[^a-zA-Z]+/g, '_').replace(/^_|_$/g, '')}`,
       security: SECURITY[route.auth],
+      ...(route.scopes !== undefined ? { 'x-undo-scopes': describeScopes(route.scopes) } : {}),
       parameters: [...parameters(route.params, 'path'), ...parameters(route.query, 'query')],
       ...(route.body ? { requestBody: { required: true, content: { 'application/json': { schema: json(route.body) } } } } : {}),
       responses: {

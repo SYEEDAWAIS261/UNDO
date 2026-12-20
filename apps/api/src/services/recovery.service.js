@@ -12,6 +12,7 @@ import { notify } from './notification.service.js';
 import { describeDestination, planRecovery } from './recovery-plan.service.js';
 import { assertPlanFeature } from './usage.service.js';
 import { getState, sameValue, valueAt } from './state.service.js';
+import { hasScope, insufficientScope } from './scope.service.js';
 
 const { canonicalJson, diff, isEqual } = shared;
 const APPROVAL_DAYS = 7;
@@ -73,7 +74,11 @@ export async function createRequest({ auth, project, event, input, batchId, inci
   }
   await audit({ action: 'recovery.requested', auth, project: project._id, target: request.publicId, details: { mode: request.mode, fields: request.fields.slice(0, 50) }, req });
 
-  if (auth.type === 'credential' && project.settings.recovery.allowApiApproval) return approveRequest({ auth, project, request, role: null, req });
+  // Approves on its own only when the project allows it AND the key may approve. A key that may only
+  // request leaves the restore for a person, whatever the project setting says.
+  if (auth.type === 'credential' && project.settings.recovery.allowApiApproval && hasScope(auth, 'restores:approve')) {
+    return approveRequest({ auth, project, request, role: null, req });
+  }
   if (!batchId) await notifyApprovers(project, request, auth);
   return request;
 }
@@ -115,6 +120,8 @@ function assertMayApprove({ auth, project, role, request }) {
   if (project.status === 'suspended') throw forbidden('This project is suspended. Contact support', 'PROJECT_SUSPENDED');
   const policy = project.settings.recovery;
   if (auth.type === 'credential') {
+    // Also checked by the route. Kept here so that no other caller can approve with a key lacking it.
+    if (!hasScope(auth, 'restores:approve')) throw insufficientScope({ allOf: ['restores:approve'] });
     if (!policy.allowApiApproval) throw forbidden('API keys cannot approve restores in this project. A project owner can change this in the settings', 'API_APPROVAL_DISABLED');
     // The setting lets automation finish its own work. A person's request still needs a person.
     if (!request.requestedBy.credential) throw forbidden('API keys can approve only restores that an API key requested', 'REQUESTED_BY_PERSON');

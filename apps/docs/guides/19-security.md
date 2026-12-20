@@ -5,6 +5,7 @@
 - Keep the secret key and the webhook secret in environment variables or a secret manager, on servers only.
 - Use a different project and key for each environment.
 - Rotate keys when someone with access leaves.
+- Give each key only the permissions it needs. An application backend needs only **Record changes** and **Apply restores**; a key that cannot read history exposes nothing recorded if it leaks.
 - Exclude personal data you do not need to restore.
 - Use `protectedFields` for values a restore must never change.
 - Leave **Let API keys approve** off unless you need it. It only covers restores that an API key requested, never those a person requested.

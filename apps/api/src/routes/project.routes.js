@@ -7,6 +7,7 @@ import * as team from '../services/team.service.js';
 import { audit } from '../services/audit.service.js';
 import { saveEndpoint, sendTestWebhook, serializeEndpoint } from '../services/webhook.service.js';
 import { assertPlanLimit } from '../services/usage.service.js';
+import { scopeCatalog } from '../services/scope.service.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 
 const { z } = v;
@@ -83,23 +84,24 @@ export const projectRoutes = [
     method: 'get', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', summary: 'API keys of a project', params: id,
     handler: async ({ auth, params }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
-      return (await ApiCredential.find({ project: project._id }).sort({ createdAt: -1 })).map(projects.serializeCredential);
+      const rows = (await ApiCredential.find({ project: project._id }).sort({ createdAt: -1 })).map(projects.serializeCredential);
+      return reply(rows, scopeCatalog());
     },
   },
   {
     method: 'post', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', status: 201, summary: 'Create an API key', params: id,
-    description: 'The secret key is returned once, in this response.',
-    body: z.object({ name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish() }),
+    description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later.',
+    body: z.object({ name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish(), scopes: v.scopeList.optional() }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
       const expiresAt = body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400_000) : undefined;
-      return projects.addCredential(project, { name: body.name, expiresAt }, { auth, req });
+      return projects.addCredential(project, { name: body.name, expiresAt, scopes: body.scopes }, { auth, req });
     },
   },
   {
     method: 'post', path: '/projects/:id/credentials/rotate', auth: 'user', tag: 'Credentials', status: 201, summary: 'Replace an API key', params: id,
-    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately.',
-    body: z.object({ credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0) }),
+    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING.',
+    body: z.object({ credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0), scopes: v.scopeList.optional() }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
       return projects.rotateCredential(project, body, { auth, req });
