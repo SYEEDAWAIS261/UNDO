@@ -1,5 +1,15 @@
 import { define, ref } from './helpers.js';
 
+/**
+ * Rate-limit counters shared by every API process. One document per limiter, caller and fixed
+ * window; the caller is an HMAC, never an address, email or key. Expired windows are deleted by TTL.
+ */
+export const RateLimitCounter = define('RateLimitCounter', {
+  _id: { type: String },
+  count: { type: Number, required: true },
+  expiresAt: { type: Date, required: true },
+}, { timestamps: false, versionKey: false, indexes: [[{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
 /** Who did what. Never contains customer record values or secrets. */
 export const AuditLog = define('AuditLog', {
   category: { type: String, enum: ['activity', 'security', 'admin'], required: true },

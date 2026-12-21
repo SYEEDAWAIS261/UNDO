@@ -4,6 +4,7 @@ import { logger } from './config/logger.js';
 import { connectDatabase, createIndexes, disconnectDatabase } from './config/database.js';
 import { ensurePlans } from './services/plan.service.js';
 import { warnAboutSecretKeys } from './services/secret-rotation.service.js';
+import { warnAboutRateLimitStore } from './middleware/limits.js';
 import { startWorker } from './jobs/queue.js';
 import { handlers, schedule } from './jobs/handlers.js';
 
@@ -17,6 +18,7 @@ async function start() {
     if (env.devOutbox) logger.info(`Emails are not sent. Read them at ${env.APP_URL}/dev/outbox`);
     // After listening, so it never delays start-up. A quick check: see warnAboutSecretKeys().
     warnAboutSecretKeys(logger, 'API');
+    warnAboutRateLimitStore(logger);
   });
   server.on('error', (err) => { logger.fatal({ err }, 'Could not start the HTTP server'); process.exit(1); });
 

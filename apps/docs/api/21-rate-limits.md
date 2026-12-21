@@ -14,6 +14,8 @@ These are the defaults. The operator of your installation can change them.
 
 Answers carry the headers `RateLimit` and `RateLimit-Policy`. Over the limit you get `429 RATE_LIMITED` with `Retry-After`. The SDK waits and tries again by itself.
 
+Limits are shared by all servers of an installation, and they count in fixed windows. If the installation cannot count for a moment, signed requests and the dashboard keep working, while sign-in, registration, email links, password changes and account deletion answer `503 RATE_LIMIT_UNAVAILABLE` until it can. Try again a little later.
+
 Use `captureBatch()` for large jobs. One batch of 500 events counts as one request.
 
 ## Monthly events

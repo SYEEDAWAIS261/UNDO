@@ -36,6 +36,9 @@ const schema = z.object({
   RATE_LIMIT_AUTH_PER_15_MIN: int(30),
   RATE_LIMIT_USER_PER_MIN: int(600),
   RATE_LIMIT_KEY_PER_MIN: int(1200),
+  /** mongo: counters shared by every API process. memory: per process, an emergency fallback only. */
+  RATE_LIMIT_STORE: z.enum(['mongo', 'memory']).default('mongo'),
+  RATE_LIMIT_STORE_TIMEOUT_MS: int(1500),
   MAX_EVENT_BYTES: int(256 * 1024),
   ARCHIVE_DIR: z.string().optional(),
 }).superRefine((e, ctx) => {

@@ -25,6 +25,8 @@ export const Project = define('Project', {
   isDemo: { type: Boolean, default: false },
   deletedAt: Date,
   purgeAfter: Date,
+  /** Raised inside a transaction before a plan limit is checked, so simultaneous requests wait for each other. */
+  revision: { type: Number, default: 0 },
 });
 
 export const ProjectMember = define('ProjectMember', {

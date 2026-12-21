@@ -1,5 +1,6 @@
 import { Invitation, Organization, OrganizationMember, Project, ProjectMember, User } from '../models/index.js';
 import { env } from '../config/env.js';
+import { inTransaction } from '../config/database.js';
 import { hashToken, newToken } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { audit } from './audit.service.js';
@@ -53,17 +54,23 @@ export async function invite({ auth, organization, project, email, role, req }) 
     if (already || String(organization.owner) === String(existing._id)) throw conflict('ALREADY_MEMBER', 'This person already has access');
   }
   const pending = { organization: organization._id, project: project?._id ?? null, email };
-  if (project) {
-    const [members, invited] = await Promise.all([
-      ProjectMember.countDocuments({ project: project._id }),
-      Invitation.countDocuments({ project: project._id, expiresAt: { $gt: new Date() }, email: { $ne: email } }),
-    ]);
-    await assertPlanLimit(organization._id, 'membersPerProject', members + invited, 'invited members per project');
-  }
   const token = newToken();
-  await Invitation.deleteMany(pending);
-  const invitation = await Invitation.create({
-    ...pending, project: project?._id, role, invitedBy: auth.user._id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + INVITE_DAYS * 86400_000),
+  // Counting and creating happen in one transaction. Raising the project's revision makes simultaneous
+  // invitations conflict, so MongoDB retries all but one and each retry sees the others. The email,
+  // notification and audit entry below run only after the commit, so a retry never sends them twice.
+  const invitation = await inTransaction(async (session) => {
+    if (project) {
+      await Project.updateOne({ _id: project._id }, { $inc: { revision: 1 } }, { session });
+      // One after the other: operations of one transaction must not run in parallel.
+      const members = await ProjectMember.countDocuments({ project: project._id }).session(session);
+      const invited = await Invitation.countDocuments({ project: project._id, expiresAt: { $gt: new Date() }, email: { $ne: email } }).session(session);
+      await assertPlanLimit(organization._id, 'membersPerProject', members + invited, 'invited members per project');
+    }
+    await Invitation.deleteMany(pending, { session });
+    const [created] = await Invitation.create([{
+      ...pending, project: project?._id, role, invitedBy: auth.user._id, tokenHash: hashToken(token), expiresAt: new Date(Date.now() + INVITE_DAYS * 86400_000),
+    }], { session });
+    return created;
   });
   const place = project ? `the project "${project.name}"` : `the organization "${organization.name}"`;
   const path = `/invitations?token=${token}`;

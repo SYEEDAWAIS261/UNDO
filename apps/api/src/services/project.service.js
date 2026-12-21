@@ -70,6 +70,21 @@ export async function updateProject(project, input, { auth, req }) {
   return project;
 }
 
+/**
+ * Creates a detection rule within the plan's limit. Raising the project's revision inside the
+ * transaction makes simultaneous requests conflict, so MongoDB retries all but one and each retry
+ * counts the rules the others created. On a server without transactions the race remains.
+ */
+export async function createRule(project, input) {
+  return inTransaction(async (session) => {
+    await Project.updateOne({ _id: project._id }, { $inc: { revision: 1 } }, { session });
+    const existing = await DetectionRule.countDocuments({ project: project._id }).session(session);
+    await assertPlanLimit(project.organization, 'detectionRules', existing, 'detection rules per project');
+    const [created] = await DetectionRule.create([{ ...input, project: project._id }], { session });
+    return created;
+  });
+}
+
 /** Access ends immediately. The data is purged by the retention job after 30 days. */
 export async function deleteProject(project, { auth, req }) {
   const now = new Date();

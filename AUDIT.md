@@ -107,9 +107,9 @@ Defects 38 and 39 have regression tests. The paths in 40 were confirmed by a run
 - **SDK:** not published to npm. `npm run pack:sdk` creates installable files.
 - **Load:** no load test was made.
 - **API keys** could do everything their project allows. *Resolved on 20 December 2026 by Phase 1, step B: each key now has scopes; keys made before keep full access. See "Permissions" in the API credentials guide.*
-- **Rate limits** are counted per API process.
+- **Rate limits** are counted per API process. *Resolved on 21 December 2026 by Phase 1, step D: counters are shared in MongoDB; sign-in and account actions are refused with 503 when they cannot be counted. See "Rate limits" in the deployment guide.*
 - **Private fields** are recognized by name, not by content.
-- **Plan limits** for members and detection rules could in theory be passed by simultaneous requests.
+- **Plan limits** for members and detection rules could in theory be passed by simultaneous requests. *Resolved on 21 December 2026 by Phase 1, step D: they are checked in the transaction that creates them. On a standalone development database, which production refuses, the race remains.*
 - **`ENCRYPTION_KEY`** cannot be changed without customers creating new keys. *Resolved on 19 December 2026 by Phase 1, step A: see "Changing `ENCRYPTION_KEY`" in the deployment guide.*
 - **Restores** do not bring back files or sent emails, and do not recalculate fields that depend on others.
 - **Privacy policy and terms** are drafts for a lawyer.

@@ -8,7 +8,7 @@ import swaggerUi from 'swagger-ui-express';
 import { env } from './config/env.js';
 import { logger } from './config/logger.js';
 import { isDatabaseReady } from './config/database.js';
-import { apiLimiter } from './middleware/limits.js';
+import { apiLimiter, trustedProxyCheck } from './middleware/limits.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { mountRoutes } from './utils/route.js';
 import { AppError } from './utils/errors.js';
@@ -24,6 +24,7 @@ export function createApp() {
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
   app.set('query parser', 'simple');
+  app.use(trustedProxyCheck());
 
   app.use(pinoHttp({
     logger,

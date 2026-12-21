@@ -50,7 +50,8 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 ## Before you go live
 
 - [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
-- [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits.
+- [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits. If it is 0 behind a proxy, every caller shares the proxy's address; the API logs a warning once when it sees that.
+- [ ] `RATE_LIMIT_STORE` is `mongo` (the default). The API logs a warning at start-up if it is `memory` in production.
 - [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API and webhook secrets are unusable.
 - [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
 - [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
@@ -61,7 +62,16 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 **Indexes** are created when the API starts. For a large existing database run `npm run indexes -w @undo/api` before the release.
 
-**Scaling.** The API keeps no state except rate-limit counters, which are counted per process. With several instances, limit at the load balancer too, or give `middleware/limits.js` a shared store. Jobs are claimed atomically, so workers can be added freely.
+**Scaling.** The API keeps no state of its own: rate-limit counters are kept in MongoDB and shared by every instance (see "Rate limits" below). Jobs are claimed atomically, so instances and workers can be added freely.
+
+**Rate limits.** Each limit counts requests in fixed windows (15 minutes for sign-in and account actions, 1 minute for the rest) in the `ratelimitcounters` collection. A counter holds only a keyed hash of the address, email or key it counts, never the value itself. MongoDB removes it one to two minutes after its window ends: it is marked to expire a minute after, and MongoDB's cleanup runs about once a minute. Every limit a request passes is one write to that collection: one for a dashboard request, two for a signed request (per key and per address), three for signing in and for asking for a password-reset email, and two for the other sign-in and account actions. Health checks are not counted.
+
+- *When MongoDB cannot be reached for a count*, or does not answer within `RATE_LIMIT_STORE_TIMEOUT_MS` (1,500 ms by default), sign-in, registration, email links, password changes, account deletion and the contact form are refused with `503 RATE_LIMIT_UNAVAILABLE`, so they are never attempted without a limit. All other requests continue without a limit. Signatures, replay protection, scopes, sign-in checks, permissions and validation still apply to every request. Each process logs one warning per kind when counting starts to fail, and one line with the number of affected requests when it works again.
+- *Fixed windows* allow up to twice a limit in a short time across the end of one window and the start of the next.
+- *`RATE_LIMIT_STORE=memory`* counts in each process separately: with three instances a caller gets three times each limit, and a restart forgets every count. Use it only as an emergency fallback when MongoDB is not available for counting, and switch back. The API warns at start-up when it is used in production.
+- *Changing `JWT_SECRET`* also changes the hash key, so all counts start again from zero. This is harmless.
+
+**Plan limits** for detection rules and project members are checked in the same transaction that creates them, so simultaneous requests cannot go past them. This needs the replica set the API already requires in production; on a standalone development database, simultaneous requests can still go past a plan limit.
 
 **Growth.** Events are the largest collection. Retention removes old ones every 6 hours, and `ARCHIVE_DIR` keeps compressed copies. All event indexes start with `project`, which is also the natural shard key.
 

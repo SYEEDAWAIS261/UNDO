@@ -1,11 +1,69 @@
 name: CI
+
+# Every branch and every pull request, so feature branches are checked before they are merged.
 on:
   push:
-    branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MONGODB_VERSION: 7.0.50
+
 jobs:
-  test:
+  checks:
+    name: Lint, build, OpenAPI and audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - name: OpenAPI document is up to date
+        run: |
+          npm run openapi
+          git diff --exit-code
+      - run: npm audit --omit=dev
+
+  test-linux:
+    name: SDK and API tests (Linux, Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24, 26]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - run: npm ci
+      - run: docker compose up -d --wait mongo
+      - name: Standalone MongoDB (for the test that the API refuses one)
+        run: |
+          docker run -d --name mongo-standalone -p 127.0.0.1:27018:27017 mongo:7.0
+          for i in $(seq 1 30); do
+            docker exec mongo-standalone mongosh --quiet --eval "db.runCommand({ ping: 1 }).ok" && exit 0
+            sleep 2
+          done
+          echo "The standalone MongoDB did not start" && exit 1
+      - run: npm run test:sdk
+      - run: npm run test:api
+        env:
+          TEST_STANDALONE_URI: mongodb://127.0.0.1:27018/undo_standalone
+
+  e2e-linux:
+    name: Browser tests (Linux)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -15,13 +73,86 @@ jobs:
           cache: npm
       - run: npm ci
       - run: docker compose up -d --wait mongo
-      - run: npm run lint
-      - run: npm run test:sdk
-      - run: npm run test:api
       - run: npx playwright install --with-deps chromium
       - run: npm run test:e2e
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: test-results
+          name: e2e-results
           path: test-results
+          retention-days: 7
+
+  windows:
+    name: SDK and API tests (Windows, Node 22)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Download MongoDB and check it against MongoDB's published checksum
+        shell: pwsh
+        run: |
+          $name = "mongodb-windows-x86_64-$env:MONGODB_VERSION"
+          $url = "https://fastdl.mongodb.org/windows/$name.zip"
+          Invoke-WebRequest $url -OutFile "$env:RUNNER_TEMP\mongodb.zip"
+          Invoke-WebRequest "$url.sha256" -OutFile "$env:RUNNER_TEMP\mongodb.zip.sha256"
+          $expected = ((Get-Content "$env:RUNNER_TEMP\mongodb.zip.sha256" -Raw).Trim() -split '\s+')[0]
+          $actual = (Get-FileHash "$env:RUNNER_TEMP\mongodb.zip" -Algorithm SHA256).Hash
+          if ($actual -ne $expected) { throw "MongoDB download checksum mismatch: $actual, expected $expected" }
+          Expand-Archive "$env:RUNNER_TEMP\mongodb.zip" -DestinationPath "$env:RUNNER_TEMP\mongodb"
+          # Do not assume the name of the folder inside the zip: look for the server itself.
+          $found = @(Get-ChildItem "$env:RUNNER_TEMP\mongodb" -Recurse -Filter mongod.exe | Where-Object { $_.Directory.Name -eq 'bin' })
+          if ($found.Count -ne 1) { throw "Expected one bin\mongod.exe in the MongoDB zip, found $($found.Count)" }
+          & $found[0].FullName --version
+          "MONGOD=$($found[0].FullName)" >> $env:GITHUB_ENV
+      - name: Start MongoDB (replica set, and a standalone server)
+        shell: pwsh
+        run: |
+          node scripts/ci-mongo.mjs --mongod "$env:MONGOD" --dbpath "$env:RUNNER_TEMP\db-rs" --port 27017
+          node scripts/ci-mongo.mjs --mongod "$env:MONGOD" --dbpath "$env:RUNNER_TEMP\db-standalone" --port 27018 --standalone
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:sdk
+      - run: npm run test:api
+        env:
+          TEST_STANDALONE_URI: mongodb://127.0.0.1:27018/undo_standalone
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: windows-mongodb-logs
+          path: |
+            ${{ runner.temp }}/db-rs/mongod.log
+            ${{ runner.temp }}/db-standalone/mongod.log
+          retention-days: 7
+
+  sdk-compat:
+    name: SDK package on Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # The SDK declares engines >=18. The test suites need Node 22.12 or later (vitest),
+        # so the package is built on Node 22 and checked with a dependency-free script.
+        node: [18, 20]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run pack:sdk
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the packed SDK into an empty project and run the check
+        run: |
+          node --version
+          mkdir "$RUNNER_TEMP/sdk-compat" && cd "$RUNNER_TEMP/sdk-compat"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/sdk/*.tgz
+          cp "$GITHUB_WORKSPACE/tests/sdk-compat/run.cjs" .
+          node run.cjs

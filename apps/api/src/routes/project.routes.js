@@ -6,7 +6,6 @@ import * as projects from '../services/project.service.js';
 import * as team from '../services/team.service.js';
 import { audit } from '../services/audit.service.js';
 import { saveEndpoint, sendTestWebhook, serializeEndpoint } from '../services/webhook.service.js';
-import { assertPlanLimit } from '../services/usage.service.js';
 import { scopeCatalog } from '../services/scope.service.js';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 
@@ -191,8 +190,8 @@ export const projectRoutes = [
     method: 'post', path: '/projects/:id/rules', auth: 'user', tag: 'Detection', status: 201, summary: 'Create a detection rule', params: id, body: v.rule,
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'project:manage');
-      await assertPlanLimit(project.organization, 'detectionRules', await DetectionRule.countDocuments({ project: project._id }), 'detection rules per project');
-      const created = await DetectionRule.create({ ...cleanRule(body), project: project._id });
+      const created = await projects.createRule(project, cleanRule(body));
+      // After the transaction, so a retried transaction never writes it twice.
       await audit({ action: 'rule.created', auth, project: project._id, target: created.publicId, req });
       return serializeRule(created);
     },
