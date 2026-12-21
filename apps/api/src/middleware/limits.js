@@ -1,4 +1,4 @@
-import { rateLimit, ipKeyGenerator } from 'express-rate-limit';
+import { MemoryStore, rateLimit, ipKeyGenerator } from 'express-rate-limit';
 import shared from '@undo/shared';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
@@ -93,6 +93,34 @@ export const apiLimiter = (req, res, next) => {
   if (!req.headers[shared.HEADERS.key]) { perUser(req, res, next); return; }
   perAddress(req, res, (error) => (error ? next(error) : perKey(req, res, next)));
 };
+
+/**
+ * Counts attempts per person where the person is known only inside the route: a signed-in user, or
+ * the owner of a sign-in challenge. Same store, logging and failure handling as a closed limiter:
+ * when attempts cannot be counted, the attempt is refused with 503.
+ */
+export function createAttemptCounter({ name, windowMs, limit, store = env.RATE_LIMIT_STORE, timeoutMs, log = logger }) {
+  const counter = store === 'mongo' ? new MongoRateLimitStore({ name, timeoutMs }) : new MemoryStore();
+  counter.init({ windowMs });
+  return async function countAttempt(key) {
+    let result;
+    try {
+      result = await counter.increment(String(key));
+    } catch (error) {
+      if (!(error instanceof RateLimitStoreError)) throw error;
+      storeFailed('closed', name, error, log);
+      throw unavailable();
+    }
+    if (store === 'mongo') storeWorked('closed', log);
+    if (result.totalHits > limit) {
+      const retryAfterSeconds = Math.max(1, Math.ceil((result.resetTime.getTime() - Date.now()) / 1000));
+      throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Wait a few minutes and try again', { retryAfterSeconds });
+    }
+  };
+}
+
+/** Two-factor codes, per person: sign-in challenges and setup confirmations together. */
+export const twoFactorAttempts = createAttemptCounter({ name: 'two-factor', windowMs: 15 * 60_000, limit: env.RATE_LIMIT_TWO_FACTOR_PER_15_MIN });
 
 /** Warns once when the in-memory fallback is used where counters must be shared. */
 export function warnAboutRateLimitStore(log = logger, { store = env.RATE_LIMIT_STORE, production = env.isProduction } = {}) {

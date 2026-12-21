@@ -11,6 +11,13 @@ export function AuthProvider({ children }) {
   const client = useQueryClient();
 
   const clear = useCallback(() => { sessionHint.set(false); setAccessToken(null); setUser(null); client.clear(); }, [client]);
+  const signedIn = useCallback((data) => {
+    client.clear();
+    setAccessToken(data.accessToken);
+    sessionHint.set(true);
+    setUser(data.user);
+    return data.user;
+  }, [client]);
 
   useEffect(() => {
     setSessionEndHandler(clear);
@@ -20,18 +27,20 @@ export function AuthProvider({ children }) {
 
   const value = useMemo(() => ({
     user, ready, setUser,
+    /** Resolves to the user, or to { twoFactorRequired, challenge } when a code is needed next. */
     async login(credentials) {
       const { data } = await api.post('/auth/login', credentials);
-      client.clear();
-      setAccessToken(data.accessToken);
-      sessionHint.set(true);
-      setUser(data.user);
-      return data.user;
+      if (data.twoFactorRequired) return data;
+      return signedIn(data);
+    },
+    async loginWithCode({ challenge, code }) {
+      const { data } = await api.post('/auth/login/two-factor', { challenge, code });
+      return signedIn(data);
     },
     async logout() { await api.post('/auth/logout').catch(() => {}); clear(); },
     async reload() { setUser((await api.get('/me')).data); },
     clear,
-  }), [user, ready, client, clear]);
+  }), [user, ready, signedIn, clear]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

@@ -1,6 +1,7 @@
 import * as v from '../validators/common.js';
-import { accountLimiter, authLimiter } from '../middleware/limits.js';
+import { accountLimiter, authLimiter, twoFactorAttempts } from '../middleware/limits.js';
 import * as auth from '../services/auth.service.js';
+import * as twoFactor from '../services/two-factor.service.js';
 import { clearSessionCookie, endSession, refreshSession, requireSameOrigin, revokeSessions } from '../services/session.service.js';
 import { audit } from '../services/audit.service.js';
 import { User } from '../models/index.js';
@@ -21,8 +22,15 @@ export const authRoutes = [
   },
   {
     method: 'post', path: '/auth/login', auth: 'public', tag, limiter: [authLimiter, accountLimiter], summary: 'Sign in',
+    description: 'With two-factor authentication on, a right password does not start a session yet. The answer is `{ twoFactorRequired: true, challenge, expiresInSeconds }`; send the challenge with a code to `/auth/login/two-factor`.',
     body: z.object({ email: v.email, password: z.string().min(1, 'is required').max(200) }),
     handler: ({ body, req, res }) => auth.login(body, { req, res }),
+  },
+  {
+    method: 'post', path: '/auth/login/two-factor', auth: 'public', tag, limiter: authLimiter, summary: 'Finish signing in with a code from the authenticator app',
+    description: `A challenge allows ${twoFactor.CHALLENGE_ATTEMPTS} codes and ends after ${twoFactor.CHALLENGE_MINUTES} minutes. Each code works once.`,
+    body: z.object({ challenge: z.string().min(20).max(200), code: z.string().max(20) }),
+    handler: ({ body, req, res }) => auth.loginWithCode(body, { req, res }),
   },
   {
     method: 'post', path: '/auth/refresh', auth: 'public', tag, summary: 'Get a new access token from the refresh cookie',
@@ -89,6 +97,29 @@ export const authRoutes = [
     description: 'Signs out every other session.',
     body: z.object({ currentPassword: z.string().max(200), newPassword: v.password }),
     handler: async ({ auth: who, body, req }) => { await auth.changePassword(who, body, req); },
+  },
+  {
+    method: 'get', path: '/me/two-factor', auth: 'user', tag, summary: 'Whether two-factor authentication is on',
+    handler: ({ auth: who }) => twoFactor.twoFactorStatus(who.user._id),
+  },
+  {
+    method: 'post', path: '/me/two-factor/setup', auth: 'user', tag, limiter: authLimiter, summary: 'Start setting up two-factor authentication',
+    description: `Returns the secret and an otpauth:// link for the authenticator app. They are shown only in this answer. The setup ends after ${twoFactor.SETUP_MINUTES} minutes unless it is confirmed.`,
+    body: z.object({ password: z.string().min(1, 'is required').max(200) }),
+    handler: async ({ auth: who, body, req }) => {
+      await twoFactorAttempts(who.user._id);
+      await auth.assertPassword(who.user._id, body.password);
+      return twoFactor.beginSetup(who, req);
+    },
+  },
+  {
+    method: 'post', path: '/me/two-factor/confirm', auth: 'user', tag, limiter: authLimiter, summary: 'Turn on two-factor authentication with a first code',
+    description: 'Signs out every other session.',
+    body: z.object({ code: z.string().max(20) }),
+    handler: async ({ auth: who, body, req }) => {
+      await twoFactorAttempts(who.user._id);
+      return twoFactor.confirmSetup(who, body, req);
+    },
   },
   { method: 'get', path: '/me/sessions', auth: 'user', tag, summary: 'Active sessions', handler: ({ auth: who }) => auth.listSessions(who) },
   {

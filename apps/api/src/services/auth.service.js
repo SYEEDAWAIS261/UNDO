@@ -1,6 +1,7 @@
 import bcrypt from 'bcrypt';
-import { AuditLog, AuthToken, EmailMessage, Invitation, Notification, Organization, OrganizationMember, PlatformSetting, Project, ProjectMember, Session, Subscription, User } from '../models/index.js';
+import { AuditLog, AuthToken, EmailMessage, Invitation, Notification, Organization, OrganizationMember, PlatformSetting, Project, ProjectMember, Session, Subscription, TwoFactor, User } from '../models/index.js';
 import { env } from '../config/env.js';
+import { logger } from '../config/logger.js';
 import { inTransaction } from '../config/database.js';
 import { hashToken, newToken } from '../utils/crypto.js';
 import { AppError, badRequest, conflict, forbidden, notFound, unauthorized } from '../utils/errors.js';
@@ -8,6 +9,8 @@ import { audit } from './audit.service.js';
 import { sendEmail } from './email.service.js';
 import { deleteProject } from './project.service.js';
 import { revokeSessions, startSession } from './session.service.js';
+import * as twoFactor from './two-factor.service.js';
+import { twoFactorAttempts } from '../middleware/limits.js';
 
 const COST = env.isTest ? 4 : 12;
 export const hashPassword = (password) => bcrypt.hash(password, COST);
@@ -18,6 +21,7 @@ const TOKEN_HOURS = { 'verify-email': 48, 'reset-password': 1 };
 
 export const serializeUser = (u) => ({
   id: u.publicId, name: u.name, email: u.email, platformRole: u.platformRole, emailVerified: Boolean(u.emailVerifiedAt),
+  twoFactorEnabled: Boolean(u.twoFactorEnabledAt),
   preferences: { timezone: u.preferences?.timezone || 'UTC', notifications: u.preferences?.notifications || {} },
   isDemo: u.isDemo, createdAt: u.createdAt,
 });
@@ -78,9 +82,48 @@ export async function login({ email, password }, { req, res }) {
     throw unauthorized('The email address or password is not correct', 'INVALID_LOGIN');
   }
   if (user.status === 'suspended') throw forbidden('This account is suspended. Contact support', 'ACCOUNT_SUSPENDED');
+  // Only now, after the right password, does the answer show that the account uses two-factor.
+  const enabled = await twoFactor.isEnabled(user._id);
+  if (!enabled && user.twoFactorEnabledAt) {
+    // The account says two-factor is on, but its record is missing. Never fall back to the password alone.
+    logger.error({ user: user.publicId }, 'Two-factor authentication is marked on for this account, but its record is missing. Sign-in is refused until an administrator resolves it');
+    await audit({ category: 'security', action: 'user.login_2fa_inconsistent', actor: { user: user._id, label: user.email }, req });
+    throw new AppError(503, 'TWO_FACTOR_UNAVAILABLE', 'Signing in is not possible at the moment. Contact the administrator of this UNDO installation');
+  }
+  if (enabled) {
+    await audit({ category: 'security', action: 'user.login_2fa_required', actor: { user: user._id, label: user.email }, req });
+    return twoFactor.createChallenge(user._id);
+  }
+  return finishLogin(user, 'password', { req, res });
+}
+
+async function finishLogin(user, signedInWith, { req, res }) {
   await User.updateOne({ _id: user._id }, { lastLoginAt: new Date() });
-  await audit({ category: 'security', action: 'user.login', actor: { user: user._id, label: user.email }, req });
-  return { ...(await startSession({ user, req, res })), user: serializeUser(user) };
+  await audit({ category: 'security', action: 'user.login', actor: { user: user._id, label: user.email }, details: { signedInWith }, req });
+  return { ...(await startSession({ user, req, res, signedInWith })), user: serializeUser(user) };
+}
+
+const challengeEnded = () => unauthorized('This sign-in has expired or was used. Enter your password again', 'CHALLENGE_ENDED');
+
+/** The second step of a sign-in with two-factor authentication. */
+export async function loginWithCode({ challenge, code }, { req, res }) {
+  const pending = await twoFactor.takeChallengeAttempt(challenge);
+  if (!pending) throw challengeEnded();
+  await twoFactorAttempts(pending.user);
+  const user = await User.findById(pending.user);
+  if (!user || user.status === 'deleted') throw challengeEnded();
+  if (user.status === 'suspended') throw forbidden('This account is suspended. Contact support', 'ACCOUNT_SUSPENDED');
+  if (!(await twoFactor.useCode(user._id, code))) {
+    await audit({ category: 'security', action: 'user.login_2fa_failed', actor: { user: user._id, label: user.email }, req });
+    const attemptsLeft = twoFactor.CHALLENGE_ATTEMPTS - pending.attempts;
+    if (attemptsLeft <= 0) {
+      await twoFactor.endChallenge(pending._id);
+      throw unauthorized('The code is not correct. Too many tries: enter your password again', 'CHALLENGE_ENDED');
+    }
+    throw new AppError(401, 'INVALID_CODE', 'The code is not correct. Check the time on your phone and try the newest code', { attemptsLeft });
+  }
+  if (!(await twoFactor.endChallenge(pending._id))) throw challengeEnded();
+  return finishLogin(user, 'password+totp', { req, res });
 }
 
 export async function verifyEmail(token) {
@@ -108,10 +151,12 @@ export async function resetPassword({ token, password }, req) {
   user.emailVerifiedAt ||= new Date();
   await user.save();
   await revokeSessions(user._id);
+  // A sign-in waiting for its code was started with the old password.
+  await AuthToken.deleteMany({ user: user._id, purpose: 'login-2fa' });
   await audit({ category: 'security', action: 'user.password_reset', actor: { user: user._id, label: user.email }, req });
 }
 
-async function assertPassword(userId, password) {
+export async function assertPassword(userId, password) {
   const { passwordHash } = await User.findById(userId).select('+passwordHash');
   if (!(await bcrypt.compare(password, passwordHash))) throw badRequest('WRONG_PASSWORD', 'The current password is not correct');
 }
@@ -119,7 +164,7 @@ async function assertPassword(userId, password) {
 export async function changePassword(auth, { currentPassword, newPassword }, req) {
   await assertPassword(auth.user._id, currentPassword);
   await User.updateOne({ _id: auth.user._id }, { passwordHash: await hashPassword(newPassword) });
-  await AuthToken.deleteMany({ user: auth.user._id, purpose: 'reset-password' });
+  await AuthToken.deleteMany({ user: auth.user._id, purpose: { $in: ['reset-password', 'login-2fa'] } });
   await revokeSessions(auth.user._id, { exceptId: auth.session._id });
   await audit({ category: 'security', action: 'user.password_changed', auth, req });
 }
@@ -156,12 +201,13 @@ export async function deleteAccount(auth, { password, confirm }, { req }) {
   ]);
   await audit({ category: 'security', action: 'user.deleted', actor: { user: auth.user._id }, req });
   await User.updateOne({ _id: auth.user._id }, {
-    status: 'deleted', name: 'Deleted user', email: `deleted-${auth.user.publicId}@invalid`.toLowerCase(), passwordHash: await hashPassword(newToken()),
+    $set: { status: 'deleted', name: 'Deleted user', email: `deleted-${auth.user.publicId}@invalid`.toLowerCase(), passwordHash: await hashPassword(newToken()) },
+    $unset: { twoFactorEnabledAt: '' },
   });
   // Audit entries stay, because they document what happened, but no longer name the person.
   await Promise.all([
     AuditLog.updateMany({ $or: [{ 'actor.user': auth.user._id }, { 'actor.label': auth.user.email }] }, { $set: { 'actor.label': 'Deleted user' }, $unset: { ip: '' } }),
-    AuthToken.deleteMany({ user: auth.user._id }), Notification.deleteMany({ user: auth.user._id }),
+    AuthToken.deleteMany({ user: auth.user._id }), Notification.deleteMany({ user: auth.user._id }), TwoFactor.deleteMany({ user: auth.user._id }),
     EmailMessage.deleteMany({ to: auth.user.email }), Invitation.deleteMany({ email: auth.user.email }), Session.deleteMany({ user: auth.user._id }),
   ]);
 }

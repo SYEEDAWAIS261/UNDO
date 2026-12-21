@@ -36,7 +36,7 @@ describe('every encrypted field is covered by key rotation', () => {
   it('lists every encrypted field of every model, and only real fields', () => {
     expect(models.length).toBeGreaterThan(20); // all models are registered, not just a few
     expect(compare(models, SECRET_STORES)).toEqual({ missingFromStores: [], notAFieldOfTheModel: [] });
-    expect(listed()).toEqual(['ApiCredential.secretEncrypted', 'WebhookEndpoint.secretEncrypted']);
+    expect(listed()).toEqual(['ApiCredential.secretEncrypted', 'TwoFactor.secretEncrypted', 'WebhookEndpoint.secretEncrypted']);
   });
 
   it('would notice a new encrypted field, also nested or in a list of sub-documents', () => {

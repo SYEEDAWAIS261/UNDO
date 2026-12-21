@@ -136,6 +136,7 @@
           "Account"
         ],
         "summary": "Sign in",
+        "description": "With two-factor authentication on, a right password does not start a session yet. The answer is `{ twoFactorRequired: true, challenge, expiresInSeconds }`; send the challenge with a code to `/auth/login/two-factor`.",
         "operationId": "post_auth_login",
         "security": [],
         "parameters": [],
@@ -159,6 +160,65 @@
                 "required": [
                   "email",
                   "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/auth/login/two-factor": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Finish signing in with a code from the authenticator app",
+        "description": "A challenge allows 5 codes and ends after 5 minutes. Each code works once.",
+        "operationId": "post_auth_login_two_factor",
+        "security": [],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challenge": {
+                    "type": "string",
+                    "minLength": 20,
+                    "maxLength": 200
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "challenge",
+                  "code"
                 ]
               }
             }
@@ -651,6 +711,158 @@
                 "required": [
                   "currentPassword",
                   "newPassword"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor": {
+      "get": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Whether two-factor authentication is on",
+        "operationId": "get_me_two_factor",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/setup": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Start setting up two-factor authentication",
+        "description": "Returns the secret and an otpauth:// link for the authenticator app. They are shown only in this answer. The setup ends after 15 minutes unless it is confirmed.",
+        "operationId": "post_me_two_factor_setup",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/confirm": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Turn on two-factor authentication with a first code",
+        "description": "Signs out every other session.",
+        "operationId": "post_me_two_factor_confirm",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "code"
                 ]
               }
             }

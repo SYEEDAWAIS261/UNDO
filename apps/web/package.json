@@ -20,6 +20,7 @@
     "axios": "^1.22.0",
     "bootstrap": "^5.3.9",
     "marked": "^18.4.2",
+    "qrcode": "^1.5.4",
     "react": "^19.3.1",
     "react-bootstrap": "^2.10.10",
     "react-dom": "^19.3.1",

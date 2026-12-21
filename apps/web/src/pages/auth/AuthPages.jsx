@@ -36,16 +36,52 @@ function EmailStatus({ status, devOutbox }) {
 export function Login() {
   const { user, ready, login } = useAuth();
   const { state } = useLocation();
+  const [challenge, setChallenge] = useState(null);
   const form = useZodForm(z.object({ email: rules.email, password: z.string().min(1, 'Enter your password') }), { email: '', password: '' });
   if (ready && user) return <Navigate to={state?.from || '/app'} replace />;
+  if (challenge) return <LoginCode challenge={challenge} onRestart={(message) => { setChallenge(null); form.reset(); if (message) form.setError('root', { message }); }} />;
+  const signIn = async (values) => {
+    const result = await login(values);
+    if (result?.twoFactorRequired) setChallenge(result.challenge);
+  };
   return (
     <AuthFrame title="Sign in" text="Open your projects and their history." alt={<>New to UNDO? <Link to="/register">Create an account</Link></>}>
-      <form className="form-stack" noValidate onSubmit={form.submit(login)}>
+      <form className="form-stack" noValidate onSubmit={form.submit(signIn)}>
         <FormError form={form} />
         <Field form={form} name="email" label="Email address" type="email" autoComplete="email" autoFocus />
         <Field form={form} name="password" label="Password" type="password" autoComplete="current-password" />
         <div><Link to="/forgot-password">Forgot your password?</Link></div>
         <Button type="submit" disabled={form.busy}>{form.busy ? 'Signing in…' : 'Sign in'}</Button>
+      </form>
+    </AuthFrame>
+  );
+}
+
+/** The second step of signing in: a code from the authenticator app. */
+function LoginCode({ challenge, onRestart }) {
+  const { loginWithCode } = useAuth();
+  const form = useZodForm(z.object({ code: z.string().trim().regex(/^\d{3} ?\d{3}$/, 'Enter the 6-digit code from your app') }), { code: '' });
+  const send = async ({ code }) => {
+    try {
+      await loginWithCode({ challenge, code: code.replace(/\s/g, '') });
+    } catch (error) {
+      // The challenge is used up or expired: back to the password, with the reason.
+      if (error.code === 'CHALLENGE_ENDED') { onRestart(error.message); return; }
+      form.reset({ code: '' }, { keepErrors: false });
+      const left = error.details?.attemptsLeft;
+      if (error.code === 'INVALID_CODE' && Number.isInteger(left)) {
+        form.setError('root', { message: `${error.message}. ${left} ${left === 1 ? 'try' : 'tries'} left.` });
+        return;
+      }
+      throw error;
+    }
+  };
+  return (
+    <AuthFrame title="Enter your code" text="Open your authenticator app and enter the 6-digit code for UNDO." alt={<button type="button" className="btn btn-link p-0 align-baseline" onClick={() => onRestart()}>Use a different account</button>}>
+      <form className="form-stack" noValidate onSubmit={form.submit(send)}>
+        <FormError form={form} />
+        <Field form={form} name="code" label="Authentication code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} autoFocus />
+        <Button type="submit" disabled={form.busy}>{form.busy ? 'Checking…' : 'Sign in'}</Button>
       </form>
     </AuthFrame>
   );

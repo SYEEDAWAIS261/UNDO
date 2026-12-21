@@ -2,6 +2,7 @@
 
 ## Your side
 
+- Turn on two-factor authentication under **Account security**, especially for project owners.
 - Keep the secret key and the webhook secret in environment variables or a secret manager, on servers only.
 - Use a different project and key for each environment.
 - Rotate keys when someone with access leaves.
@@ -63,6 +64,7 @@ async function call(method, path, payload) {
 - The project is taken from the key. A project ID sent by the caller never gives access.
 - Secret keys are encrypted with AES-256-GCM and shown once. They are not hashed, because checking an HMAC needs the original.
 - Passwords are hashed with bcrypt. Sessions use short access tokens and rotating refresh tokens in an HttpOnly cookie.
+- Two-factor secrets are encrypted like API keys and shown only while you set them up. Each code is accepted once, and the number of tries is limited per sign-in and per person.
 - Data of other customers is reported as not found.
 - Webhooks cannot be sent to private networks.
 - Platform administrators see names, counts and system state. They cannot open your history, and their requests are logged.

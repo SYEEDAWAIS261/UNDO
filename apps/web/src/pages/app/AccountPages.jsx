@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
 import { Link, useNavigate } from 'react-router-dom';
 import { Button } from 'react-bootstrap';
 import { z } from 'zod';
@@ -71,6 +72,7 @@ export function Security() {
             <div><Button type="submit" disabled={form.busy}>{form.busy ? 'Saving…' : 'Change password'}</Button></div>
           </form>
         </Panel>
+        <TwoFactorPanel onEnabled={() => sessions.refetch()} />
         <Panel title="Active sessions" actions={<Button size="sm" variant="outline" onClick={() => setDialog('all')}>Sign out everywhere</Button>}>
           <QueryView query={sessions}>{(list) => <ul className="list">{list.map((s) => <li key={s.id} className="list-row"><div><strong style={{ fontWeight: 600 }}>{deviceName(s.userAgent)}</strong>{s.current && <span className="chip ms-2">This device</span>}<span className="sub">{s.ip}, last used <Time value={s.lastUsedAt} /></span></div>{!s.current && <Button size="sm" variant="outline" disabled={end.isPending} onClick={() => end.mutate(s.id)}>End session</Button>}</li>)}</ul>}</QueryView>
         </Panel>
@@ -81,6 +83,75 @@ export function Security() {
         <p>This cannot be undone.</p><label className="form-label mt-3" htmlFor="delete-password">Your password</label><input id="delete-password" type="password" className="form-control" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </ConfirmDialog>
     </>
+  );
+}
+
+/** The key in groups of four, as authenticator apps show it and people type it. */
+const groupKey = (key) => key.match(/.{1,4}/g).join(' ');
+
+function QrImage({ text }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let live = true;
+    QRCode.toDataURL(text, { margin: 1, width: 192, errorCorrectionLevel: 'M' }).then((url) => { if (live) setSrc(url); }, () => setSrc(null));
+    return () => { live = false; };
+  }, [text]);
+  return src ? <img src={src} width={192} height={192} alt="QR code to add UNDO to your authenticator app" style={{ imageRendering: 'pixelated' }} /> : <div style={{ width: 192, height: 192 }} />;
+}
+
+function TwoFactorPanel({ onEnabled }) {
+  const { reload } = useAuth();
+  const toast = useToast();
+  const status = useGet('/me/two-factor');
+  const [setup, setSetup] = useState(null); // { secret, otpauthUrl } while turning it on
+  const [asking, setAsking] = useState(false);
+  const passwordForm = useZodForm(z.object({ password: z.string().min(1, 'Enter your password') }), { password: '' });
+  const codeForm = useZodForm(z.object({ code: z.string().trim().regex(/^\d{3} ?\d{3}$/, 'Enter the 6-digit code from your app') }), { code: '' });
+  const stop = () => { setSetup(null); setAsking(false); passwordForm.reset(); codeForm.reset(); };
+
+  const start = async ({ password }) => {
+    const { data } = await api.post('/me/two-factor/setup', { password });
+    passwordForm.reset();
+    setSetup(data);
+  };
+  const confirm = async ({ code }) => {
+    await api.post('/me/two-factor/confirm', { code: code.replace(/\s/g, '') });
+    stop();
+    await Promise.all([status.refetch(), reload()]);
+    onEnabled();
+    toast.success('Two-factor authentication is on');
+  };
+
+  return (
+    <Panel title="Two-factor authentication" text="Signing in also needs a code from an authenticator app on your phone.">
+      <div className="panel-body">
+        <QueryView query={status}>{(s) => (s.enabled ? (
+          <Note tone="good">On since <Time value={s.enabledAt} />. Signing in asks for a code from your authenticator app.</Note>
+        ) : setup ? (
+          <div className="form-stack" style={{ maxWidth: 520 }}>
+            <p>1. Scan this code with an authenticator app, such as Google Authenticator, Microsoft Authenticator or 1Password.</p>
+            <QrImage text={setup.otpauthUrl} />
+            <p className="mb-0">Cannot scan it? Enter this key in the app instead:</p>
+            <code className="d-block" style={{ fontSize: '1.05rem', letterSpacing: '0.05em', userSelect: 'all' }} data-testid="two-factor-key">{groupKey(setup.secret)}</code>
+            <p className="mb-0 mt-2">2. Enter the 6-digit code the app shows.</p>
+            <form className="form-stack" noValidate onSubmit={codeForm.submit(confirm)}>
+              <FormError form={codeForm} />
+              <Field form={codeForm} name="code" label="Authentication code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} />
+              <div className="row-flex"><Button type="submit" disabled={codeForm.busy}>{codeForm.busy ? 'Checking…' : 'Turn on'}</Button><Button variant="outline" onClick={stop}>Cancel</Button></div>
+            </form>
+            <Note>Other devices are signed out when it is turned on.</Note>
+          </div>
+        ) : asking ? (
+          <form className="form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={passwordForm.submit(start)}>
+            <FormError form={passwordForm} />
+            <Field form={passwordForm} name="password" label="Your password" type="password" autoComplete="current-password" autoFocus />
+            <div className="row-flex"><Button type="submit" disabled={passwordForm.busy}>{passwordForm.busy ? 'Checking…' : 'Continue'}</Button><Button variant="outline" onClick={stop}>Cancel</Button></div>
+          </form>
+        ) : (
+          <><p>Off. Anyone with your password can sign in.</p><Button onClick={() => setAsking(true)}>Turn on two-factor authentication</Button></>
+        ))}</QueryView>
+      </div>
+    </Panel>
   );
 }
 

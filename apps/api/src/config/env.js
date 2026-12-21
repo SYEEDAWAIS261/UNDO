@@ -36,6 +36,8 @@ const schema = z.object({
   RATE_LIMIT_AUTH_PER_15_MIN: int(30),
   RATE_LIMIT_USER_PER_MIN: int(600),
   RATE_LIMIT_KEY_PER_MIN: int(1200),
+  /** Two-factor codes tried per person in 15 minutes, over all sign-ins and setups. */
+  RATE_LIMIT_TWO_FACTOR_PER_15_MIN: int(10),
   /** mongo: counters shared by every API process. memory: per process, an emergency fallback only. */
   RATE_LIMIT_STORE: z.enum(['mongo', 'memory']).default('mongo'),
   RATE_LIMIT_STORE_TIMEOUT_MS: int(1500),

@@ -1,4 +1,4 @@
-import { ApiCredential, WebhookEndpoint } from '../models/index.js';
+import { ApiCredential, TwoFactor, WebhookEndpoint } from '../models/index.js';
 import { SecretError, keyRing as defaultRing, randomId } from '../utils/crypto.js';
 import { audit } from './audit.service.js';
 
@@ -30,6 +30,7 @@ import { audit } from './audit.service.js';
 export const SECRET_STORES = [
   { name: 'apiCredentials', label: 'API keys', model: ApiCredential, field: 'secretEncrypted' },
   { name: 'webhookEndpoints', label: 'Webhook endpoints', model: WebhookEndpoint, field: 'secretEncrypted' },
+  { name: 'twoFactor', label: 'Two-factor secrets', model: TwoFactor, field: 'secretEncrypted' },
 ];
 
 /** --apply stops after this many rewrite passes if records under an older key keep appearing. */

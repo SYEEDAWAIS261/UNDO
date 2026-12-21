@@ -52,7 +52,7 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 - [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
 - [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits. If it is 0 behind a proxy, every caller shares the proxy's address; the API logs a warning once when it sees that.
 - [ ] `RATE_LIMIT_STORE` is `mongo` (the default). The API logs a warning at start-up if it is `memory` in production.
-- [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API and webhook secrets are unusable.
+- [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API, webhook and two-factor secrets are unusable.
 - [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
 - [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
 - [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.
@@ -64,7 +64,7 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 **Scaling.** The API keeps no state of its own: rate-limit counters are kept in MongoDB and shared by every instance (see "Rate limits" below). Jobs are claimed atomically, so instances and workers can be added freely.
 
-**Rate limits.** Each limit counts requests in fixed windows (15 minutes for sign-in and account actions, 1 minute for the rest) in the `ratelimitcounters` collection. A counter holds only a keyed hash of the address, email or key it counts, never the value itself. MongoDB removes it one to two minutes after its window ends: it is marked to expire a minute after, and MongoDB's cleanup runs about once a minute. Every limit a request passes is one write to that collection: one for a dashboard request, two for a signed request (per key and per address), three for signing in and for asking for a password-reset email, and two for the other sign-in and account actions. Health checks are not counted.
+**Rate limits.** Each limit counts requests in fixed windows (15 minutes for sign-in and account actions, 1 minute for the rest) in the `ratelimitcounters` collection. A counter holds only a keyed hash of the address, email or key it counts, never the value itself. MongoDB removes it one to two minutes after its window ends: it is marked to expire a minute after, and MongoDB's cleanup runs about once a minute. Every limit a request passes is one write to that collection: one for a dashboard request, two for a signed request (per key and per address), three for signing in and for asking for a password-reset email, three for the two-factor code step and for setting up two-factor authentication, and two for the other sign-in and account actions. Health checks are not counted.
 
 - *When MongoDB cannot be reached for a count*, or does not answer within `RATE_LIMIT_STORE_TIMEOUT_MS` (1,500 ms by default), sign-in, registration, email links, password changes, account deletion and the contact form are refused with `503 RATE_LIMIT_UNAVAILABLE`, so they are never attempted without a limit. All other requests continue without a limit. Signatures, replay protection, scopes, sign-in checks, permissions and validation still apply to every request. Each process logs one warning per kind when counting starts to fail, and one line with the number of affected requests when it works again.
 - *Fixed windows* allow up to twice a limit in a short time across the end of one window and the start of the next.
@@ -79,7 +79,7 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 **Changing `JWT_SECRET`** invalidates access tokens. People stay signed in, because their browser gets a new one.
 
-**Changing `ENCRYPTION_KEY`** does not interrupt anyone. Customers keep their keys and webhook secrets. Each stored secret records which key encrypted it.
+**Changing `ENCRYPTION_KEY`** does not interrupt anyone. Customers keep their keys and webhook secrets, and people keep their authenticator apps. Each stored secret records which key encrypted it.
 
 1. Back up the database, and keep the old key.
 2. Create a new key with `openssl rand -hex 32`.
@@ -94,7 +94,11 @@ Every `--apply` run writes two entries to the audit log with the same run id: `e
 
 When the API or the worker starts, it warns if stored secrets need a key it does not have, or still use a previous key. That check is quick and decrypts nothing; only `npm run keys:rotate` finds damaged values.
 
-If stored secrets need a key that is not configured, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists. Meanwhile, signed requests with those API keys are answered with 503, and webhook restores are retried for about four minutes, then fail with `WEBHOOK_SECRET_UNAVAILABLE`; nothing is sent to the customer, so request the restore again once the key is back.
+If stored secrets need a key that is not configured, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists. Meanwhile, signed requests with those API keys are answered with 503, people whose two-factor secret is affected cannot finish signing in (503 `SECRET_UNAVAILABLE`, never a sign-in without the code), and webhook restores are retried for about four minutes, then fail with `WEBHOOK_SECRET_UNAVAILABLE`; nothing is sent to the customer, so request the restore again once the key is back.
+
+**Two-factor authentication.** Codes tried per person are counted in the same shared counters: `RATE_LIMIT_TWO_FACTOR_PER_15_MIN` (10 by default) over all sign-ins and setups. When they cannot be counted, the code step answers 503 and nobody signs in without a code. Secrets are listed with the other stored secrets, so `npm run keys:rotate` covers them.
+
+**Going back to a version without two-factor authentication** (before Phase 1, step C). Such a version ignores it: people who turned it on sign in with their password alone. Their settings stay in the database and apply again after an upgrade. Keep the previous encryption keys while running such a version, because its `keys:rotate` does not rotate two-factor secrets.
 
 **Going back to a version from before 19 December 2026.** That version reads only the older format, with one key. First set `ENCRYPTION_KEY` to the key the old version will use, keep any other key in `ENCRYPTION_PREVIOUS_KEYS`, and run `npm run keys:rotate -- --apply --to-legacy`. Then deploy the older version.
 

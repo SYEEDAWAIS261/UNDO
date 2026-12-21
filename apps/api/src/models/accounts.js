@@ -15,6 +15,8 @@ export const User = define('User', {
   emailVerifiedAt: Date,
   termsAcceptedAt: { type: Date, required: true },
   lastLoginAt: Date,
+  /** Shown in the account. Sign-in decides by the TwoFactor record, which is set in the same transaction. */
+  twoFactorEnabledAt: Date,
   preferences: {
     timezone: { type: String, default: 'UTC' },
     /** Opt-outs only: { [type]: { inApp: false, email: false } }. Missing means enabled. */
@@ -35,15 +37,36 @@ export const Session = define('Session', {
   lastUsedAt: { type: Date, default: Date.now },
   expiresAt: { type: Date, required: true },
   revokedAt: Date,
+  /** How the person proved who they are when this session started. Missing on older sessions: password. */
+  signedInWith: { type: String, enum: ['password', 'password+totp'], default: 'password' },
 }, { indexes: [[{ user: 1, revokedAt: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
 
-/** Single-use links sent by email. */
+/** Single-use links sent by email, and the second step of a sign-in with two-factor authentication. */
 export const AuthToken = define('AuthToken', {
   user: ref('User', { required: true }),
-  purpose: { type: String, enum: ['verify-email', 'reset-password'], required: true },
+  purpose: { type: String, enum: ['verify-email', 'reset-password', 'login-2fa'], required: true },
   tokenHash: { type: String, required: true, unique: true },
   expiresAt: { type: Date, required: true },
+  /** login-2fa only: codes tried with this challenge. */
+  attempts: { type: Number, default: 0 },
 }, { indexes: [[{ user: 1, purpose: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
+
+/**
+ * A person's authenticator app (TOTP). Until `enabledAt` is set this is a setup in progress, which
+ * MongoDB deletes at `pendingExpiresAt`. The TTL index covers only records without `enabledAt`, so an
+ * enabled record is never deleted by it, even if a deadline were left on it by mistake.
+ * The secret is encrypted with the key ring and bound to `publicId`; it is listed in SECRET_STORES,
+ * so key rotation covers it.
+ */
+export const TwoFactor = define('TwoFactor', {
+  publicId: publicIdField('tfa'),
+  user: ref('User', { required: true, unique: true }),
+  secretEncrypted: { type: String, required: true, select: false },
+  enabledAt: Date,
+  pendingExpiresAt: Date,
+  /** The newest time step a code was accepted for. Codes of this step or older are refused. */
+  lastUsedStep: { type: Number, default: -1 },
+}, { indexes: [[{ pendingExpiresAt: 1 }, { expireAfterSeconds: 0, partialFilterExpression: { enabledAt: null } }]] });
 
 /** The billing tenant. Every project belongs to exactly one organization. */
 export const Organization = define('Organization', {

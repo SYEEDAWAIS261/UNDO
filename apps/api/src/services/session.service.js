@@ -18,11 +18,12 @@ const accessToken = (user, session) => jwt.sign({ sid: session.publicId }, env.J
   subject: user.publicId, issuer: ISSUER, audience: 'undo-web', algorithm: 'HS256', expiresIn: env.ACCESS_TOKEN_MINUTES * 60,
 });
 
-export async function startSession({ user, req, res }) {
+export async function startSession({ user, req, res, signedInWith = 'password' }) {
   const token = newToken();
   const session = await Session.create({
     user: user._id,
     tokenHash: hashToken(token),
+    signedInWith,
     userAgent: String(req.headers['user-agent'] || '').slice(0, 300),
     ip: req.ip,
     expiresAt: new Date(Date.now() + env.REFRESH_TOKEN_DAYS * 86400_000),
