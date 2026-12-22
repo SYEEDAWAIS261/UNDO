@@ -51,6 +51,7 @@ export const projectRoutes = [
   },
   {
     method: 'patch', path: '/projects/:id', auth: 'user', tag, summary: 'Update a project and its settings', params: id, body: v.projectUpdate,
+    description: '`requireStepUpForApproval` makes people confirm a code from their authenticator app before approving restores. Changing it needs two-factor authentication on your account (409 `TWO_FACTOR_NOT_ENABLED`) and a confirmation in this session within `STEP_UP_MINUTES` (403 `STEP_UP_REQUIRED`, see `POST /me/two-factor/verify`). While it is on, turning `allowApiApproval` on needs the same.',
     handler: async ({ auth, params, body, req }) => {
       const { project, role } = await requireProject(auth, params.id, 'project:manage');
       return projects.serializeProject(await projects.updateProject(project, body, { auth, req }), role);
@@ -89,7 +90,7 @@ export const projectRoutes = [
   },
   {
     method: 'post', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', status: 201, summary: 'Create an API key', params: id,
-    description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later.',
+    description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).',
     body: z.object({ name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish(), scopes: v.scopeList.optional() }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
@@ -99,7 +100,7 @@ export const projectRoutes = [
   },
   {
     method: 'post', path: '/projects/:id/credentials/rotate', auth: 'user', tag: 'Credentials', status: 201, summary: 'Replace an API key', params: id,
-    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING.',
+    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).',
     body: z.object({ credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0), scopes: v.scopeList.optional() }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');

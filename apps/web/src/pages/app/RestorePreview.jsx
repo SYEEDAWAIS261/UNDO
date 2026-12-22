@@ -10,6 +10,8 @@ import { Empty, Note, QueryView } from '../../components/Feedback.jsx';
 import { recordPath } from '../../components/Lists.jsx';
 import { Value } from '../../components/Values.jsx';
 import { approvalLabel, formatDate, plural } from '../../utils/format.js';
+import { useToast } from '../../contexts/ToastContext.jsx';
+import { isFresh, useStepUp } from '../../components/TwoFactor.jsx';
 
 /** Step 1 and 2 of a restore: choose the values, then confirm. Nothing is written here. */
 export default function RestorePreview() {
@@ -31,14 +33,28 @@ function Preview({ plan, body }) {
   const [reason, setReason] = useState('');
   const chosen = recreate ? plan.items : usable.filter((i) => selected.has(i.field));
   const overwrites = chosen.filter((i) => plan.newerChanges.includes(i.field));
-  const canApprove = plan.approval === 'member' ? plan.role !== 'viewer' : plan.approval === 'owner' && plan.role === 'owner';
+  const allowedToApprove = plan.approval === 'member' ? plan.role !== 'viewer' : plan.approval === 'owner' && plan.role === 'owner';
+  // The project asks approvers for an authenticator code, and this person has no authenticator app.
+  const needsTwoFactor = allowedToApprove && plan.stepUp?.required && !plan.stepUp.twoFactorEnabled;
+  const canApprove = allowedToApprove && !needsTwoFactor;
   const name = plan.resourceLabel || plan.resourceId;
+  const stepUp = useStepUp();
+  const toast = useToast();
 
   const request = useAct(async (approve) => {
+    // Asked before anything is created: closing the code dialog leaves no request behind.
+    if (approve && plan.stepUp?.required && !isFresh(plan.stepUp)) await stepUp.ask();
     const { data } = await api.post('/recovery/requests', {
       ...body, ...(recreate ? {} : { fields: chosen.map((i) => i.field) }), expectedVersion: plan.currentVersion, acknowledgeNewerChanges: overwrites.length > 0, reason: reason.trim() || undefined,
     });
-    if (approve) await api.post(`/recovery/requests/${data.id}/approve`);
+    if (approve) {
+      try {
+        await stepUp.run(() => api.post(`/recovery/requests/${data.id}/approve`));
+      } catch (error) {
+        // The request exists: open it either way, where it can still be approved.
+        toast.error(error.cancelled ? 'The request was saved but not approved: no code was entered' : `The request was saved but not approved: ${error.message}`);
+      }
+    }
     return { data };
   }, { quiet: true, onSuccess: (r) => navigate(`/app/recovery/${r.id}`) });
 
@@ -85,15 +101,16 @@ function Preview({ plan, body }) {
         </div>
       </div>
 
-      <Modal show={confirming} onHide={() => setConfirming(false)} centered size="lg" aria-labelledby="restore-title">
+      <Modal show={confirming && !stepUp.asking} onHide={() => setConfirming(false)} centered size="lg" aria-labelledby="restore-title">
         <Modal.Header closeButton><Modal.Title id="restore-title" as="h2">{canApprove ? 'Confirm this restore' : 'Request this restore'}</Modal.Title></Modal.Header>
         <Modal.Body><div className="form-stack">
-          {request.error && <Note tone="bad">{request.error.message}{request.error.code === 'VERSION_CONFLICT' && <> <button type="button" className="btn btn-link p-0 align-baseline" style={{ color: 'inherit' }} onClick={() => client.invalidateQueries()}>Load the new preview</button></>}{request.error.details?.recoveryId && <> <Link to={`/app/recovery/${request.error.details.recoveryId}`}>Open it</Link></>}</Note>}
+          {request.error && !request.error.cancelled && <Note tone="bad">{request.error.message}{request.error.code === 'VERSION_CONFLICT' && <> <button type="button" className="btn btn-link p-0 align-baseline" style={{ color: 'inherit' }} onClick={() => client.invalidateQueries()}>Load the new preview</button></>}{request.error.details?.recoveryId && <> <Link to={`/app/recovery/${request.error.details.recoveryId}`}>Open it</Link></>}</Note>}
           <p>{recreate ? <>Your application will create <strong>{name}</strong> again with {plural(chosen.length, 'field')}.</> : <>Your application will write {chosen.length === 1 ? 'this value' : 'these values'} to <strong>{name}</strong>. Nothing else in the record changes.</>}</p>
           {!recreate && <div className="table-wrap" style={{ maxHeight: 260 }}><table className="changes keep"><tbody>{chosen.map((i) => <tr key={i.field}><th scope="row">{i.field}</th><td><Value {...i.current} /></td><td><Value past {...i.target} /></td></tr>)}</tbody></table></div>}
           <div><label className="form-label" htmlFor="reason">Reason (optional)</label><input id="reason" className="form-control" maxLength={500} value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Saved with the restore in history" /></div>
           {overwrites.length > 0 && <div className="form-check"><input id="understood" type="checkbox" className="form-check-input" checked={understood} onChange={(e) => setUnderstood(e.target.checked)} /><label className="form-check-label" htmlFor="understood">Replace the newer {overwrites.length === 1 ? 'value' : 'values'} of {overwrites.map((i) => i.field).join(', ')}</label></div>}
-          {!canApprove && <Note>After you send the request, it waits for approval. Who can approve: {approvalLabel(plan.approval).toLowerCase()}.</Note>}
+          {needsTwoFactor && <Note tone="warn">This project asks approvers for a code from their authenticator app. <Link to="/app/security">Turn on two-factor authentication</Link> to approve, or send the request for another approver.</Note>}
+          {!canApprove && !needsTwoFactor && <Note>After you send the request, it waits for approval. Who can approve: {approvalLabel(plan.approval).toLowerCase()}.</Note>}
         </div></Modal.Body>
         <Modal.Footer>
           <Button variant="outline" onClick={() => setConfirming(false)}>Go back</Button>
@@ -101,6 +118,7 @@ function Preview({ plan, body }) {
           <Button variant="restore" disabled={request.isPending || (overwrites.length > 0 && !understood)} onClick={() => request.mutate(canApprove)}>{request.isPending ? 'Working…' : canApprove ? 'Approve and restore' : 'Request restore'}</Button>
         </Modal.Footer>
       </Modal>
+      {stepUp.dialog}
     </>
   );
 }

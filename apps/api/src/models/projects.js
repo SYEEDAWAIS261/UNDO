@@ -20,6 +20,8 @@ export const Project = define('Project', {
       approval: { type: String, enum: ['owner', 'member', 'two_person'], default: 'owner' },
       /** Off by default. Lets a signed API request approve its own restore. */
       allowApiApproval: { type: Boolean, default: false },
+      /** Off by default. A person approving a restore must have entered an authenticator code in this session within STEP_UP_MINUTES. */
+      requireStepUpForApproval: { type: Boolean, default: false },
     },
   },
   isDemo: { type: Boolean, default: false },

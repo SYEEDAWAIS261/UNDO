@@ -39,6 +39,11 @@ export const Session = define('Session', {
   revokedAt: Date,
   /** How the person proved who they are when this session started. Missing on older sessions: password. */
   signedInWith: { type: String, enum: ['password', 'password+totp', 'password+recovery-code'], default: 'password' },
+  /**
+   * When this session last proved the authenticator app again (step-up). Bound to this session only,
+   * never inherited from how it signed in, and cleared when the password changes or two-factor is turned off.
+   */
+  stepUpAt: Date,
 }, { indexes: [[{ user: 1, revokedAt: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
 
 /** Single-use links sent by email, and the second step of a sign-in with two-factor authentication. */

@@ -99,6 +99,7 @@ export const projectUpdate = z.object({
   excludedFields: z.array(trimmed(200)).max(200),
   approval: z.enum(['owner', 'member', 'two_person']),
   allowApiApproval: z.boolean(),
+  requireStepUpForApproval: z.boolean(),
 }).partial();
 
 export const rule = z.object({

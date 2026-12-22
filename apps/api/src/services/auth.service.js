@@ -199,6 +199,8 @@ export async function changePassword(auth, { currentPassword, newPassword, code,
     await User.updateOne({ _id: auth.user._id }, { passwordHash }, { session });
     await AuthToken.deleteMany({ user: auth.user._id, purpose: { $in: ['reset-password', 'login-2fa'] } }, { session });
     await Session.updateMany({ user: auth.user._id, revokedAt: null, _id: { $ne: auth.session._id } }, { revokedAt: new Date() }, { session });
+    // A new password starts over: an earlier step-up of this session no longer counts.
+    await Session.updateOne({ _id: auth.session._id }, { $unset: { stepUpAt: '' } }, { session });
     return result;
   });
   await audit({ category: 'security', action: 'user.password_changed', auth, details: { confirmedWith: confirmed.method }, req });

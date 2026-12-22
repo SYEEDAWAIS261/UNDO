@@ -12,7 +12,7 @@
 
 1. **Preview.** You see the current value next to the old one. Nothing is written.
 2. **Request.** UNDO checks that the record has not changed since the preview.
-3. **Approve.** A person with the right role approves.
+3. **Approve.** A person with the right role approves. If the project asks for it, they first enter a new code from their authenticator app.
 4. **Apply.** Your application receives the new value together with the value it should find.
 5. **Verify.** Your application reports the stored values, and UNDO compares them.
 
@@ -46,7 +46,7 @@ Changes of *other* fields do not stop a restore.
 
 ## Many records at once
 
-Open an incident, select the records and choose **Restore**. UNDO creates one request per record in one group, and you approve the group. If the rule watches a single field, only that field is restored.
+Open an incident, select the records and choose **Restore**. UNDO creates one request per record in one group, and you approve the group. If the rule watches a single field, only that field is restored. Where the project asks for a new authenticator code, one code covers the whole group.
 
 ## Limits
 

@@ -3,7 +3,7 @@ import { env } from '../config/env.js';
 import { inTransaction } from '../config/database.js';
 import { logger } from '../config/logger.js';
 import { SecretError, decryptSecret, encryptSecret, hashToken, newToken, publicId } from '../utils/crypto.js';
-import { AppError, badRequest, conflict } from '../utils/errors.js';
+import { AppError, badRequest, conflict, forbidden, unauthorized } from '../utils/errors.js';
 import { generateSecret, matchStep, otpauthUrl } from '../utils/totp.js';
 import { generateRecoveryCodes, hashRecoveryCode, normalizeRecoveryCode } from '../utils/recovery-codes.js';
 import { twoFactorAttempts } from '../middleware/limits.js';
@@ -262,6 +262,8 @@ export async function removeTwoFactor({ user, actor, action, category = 'securit
       { revokedAt: new Date() },
       { session },
     );
+    // A step-up proved an authenticator that is now gone.
+    if (keepSessionId) await Session.updateOne({ _id: keepSessionId }, { $unset: { stepUpAt: '' } }, { session });
     await AuditLog.create([{
       category, action, actor, target: user.publicId, ip: req?.ip, requestId: req?.id,
       details: { ...details, ...(confirmedWith ? { confirmedWith } : {}), sessionsEnded: ended.modifiedCount, ...(removed.deletedCount ? {} : { repaired: true }) },
@@ -306,6 +308,44 @@ export async function resetPreview(target) {
   const sessions = await Session.countDocuments({ user: target._id, revokedAt: null });
   const state = record ? 'on' : (target.twoFactorEnabledAt ? 'inconsistent' : 'off');
   return { state, enabledAt: record?.enabledAt || null, sessions };
+}
+
+// ------------------------------------------------------------------ step-up
+
+const stepUpMs = () => env.STEP_UP_MINUTES * 60_000;
+
+/** Until when this session's last step-up counts, or null. `asOf` lets one request check against one moment. */
+export function stepUpFreshUntil(session, asOf = new Date()) {
+  const at = session?.stepUpAt ? new Date(session.stepUpAt) : null;
+  if (!at || at > asOf) return null;
+  const until = new Date(at.getTime() + stepUpMs());
+  return until > asOf ? until : null;
+}
+
+/**
+ * Step-up: the signed-in person proves again that they hold the authenticator app. Only an
+ * authenticator code, never a recovery code; the code is used up (replay protection) and counted
+ * towards the person's limit. Recorded on the current session only.
+ */
+export async function stepUp(auth, { code }, req) {
+  if (!(await requireState(auth.user))) throw conflict('TWO_FACTOR_NOT_ENABLED', 'Turn on two-factor authentication under Account security first');
+  await verifySecondFactor(auth.user, { code }, { allowRecoveryCode: false });
+  const at = new Date();
+  const done = await Session.updateOne({ _id: auth.session._id, revokedAt: null }, { $set: { stepUpAt: at } });
+  if (!done.matchedCount) throw unauthorized('Your session has ended. Sign in again', 'SESSION_ENDED');
+  await audit({ category: 'security', action: 'user.2fa_step_up', auth, req });
+  return { freshUntil: new Date(at.getTime() + stepUpMs()) };
+}
+
+/**
+ * Refuses unless this session stepped up within STEP_UP_MINUTES of `asOf`. `noTwoFactor` is the
+ * error for a person without two-factor authentication, who cannot step up at all.
+ */
+export async function requireFreshStepUp(auth, { asOf = new Date(), noTwoFactor } = {}) {
+  if (!(await requireState(auth.user))) {
+    throw noTwoFactor ? noTwoFactor() : forbidden('This needs two-factor authentication. Turn it on under Account security', 'TWO_FACTOR_REQUIRED');
+  }
+  if (!stepUpFreshUntil(auth.session, asOf)) throw forbidden('Enter a code from your authenticator app to confirm this', 'STEP_UP_REQUIRED');
 }
 
 /** The second step of a sign-in. Returned instead of a session when the password was right. */

@@ -98,6 +98,8 @@ If stored secrets need a key that is not configured, a key was removed too early
 
 **Two-factor authentication.** Codes tried per person are counted in the same shared counters: `RATE_LIMIT_TWO_FACTOR_PER_15_MIN` (10 by default) over all sign-ins and setups. When they cannot be counted, the code step answers 503 and nobody signs in without a code. Secrets are listed with the other stored secrets, so `npm run keys:rotate` covers them. Recovery codes are stored only as hashes, are not encrypted, and are not touched by `keys:rotate`: changing or losing `ENCRYPTION_KEY` never affects them.
 
+**A new code before approving (step-up).** A project can ask approvers for a new authenticator code (see *Project creation* in the guides). `STEP_UP_MINUTES` (5 by default, 1 to 30) sets how long a code counts in the session where it was entered. Each check uses up the code and counts towards `RATE_LIMIT_TWO_FACTOR_PER_15_MIN`. The time is stored on the session only, so ending a session, changing the password or turning two-factor authentication off ends it. Going back to a version without this setting ignores it: approvals then need no code, until the newer version is deployed again.
+
 **Resetting someone's two-factor authentication.** When a person has lost both their authenticator app and their recovery codes, a platform administrator can reset it under **Users** in the admin console. That needs the administrator's password and, if they use two-factor authentication, their own authenticator code (never a recovery code). An administrator cannot reset their own there.
 
 On the server, which also covers the last administrator and an administrator's own account:

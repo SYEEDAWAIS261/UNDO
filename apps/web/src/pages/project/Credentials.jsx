@@ -14,6 +14,7 @@ import { Status } from '../../components/Status.jsx';
 import { formatDate, plural } from '../../utils/format.js';
 import { credentialSecrets } from './CreateProject.jsx';
 import { useProject } from './ProjectLayout.jsx';
+import { useStepUp } from '../../components/TwoFactor.jsx';
 
 const GRACE = [['0', 'Stop it immediately'], ['60', 'Keep it for 1 hour'], ['1440', 'Keep it for 24 hours'], ['10080', 'Keep it for 7 days']];
 
@@ -84,7 +85,9 @@ export default function Credentials() {
   const form = useZodForm(z.object({ name: z.string().trim().min(1, 'Enter a name').max(60), expiresInDays: z.string() }), { name: '', expiresInDays: '' });
   const chosen = preset === 'custom' ? custom : catalog?.presets[preset] || [];
   const startRotate = (c) => { setRotating(c); setKeep(c.scopes); };
-  const rotate = useAct(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), scopes: keep }), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
+  // While approvers must step up, a key that can approve is made only after a fresh code.
+  const stepUp = useStepUp();
+  const rotate = useAct(() => stepUp.run(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), scopes: keep })), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
   const revoke = useAct(() => api.delete(`${path}/${revoking.id}`), { success: 'The key was revoked', onSuccess: () => setRevoking(null) });
   const closeCreate = () => { setCreating(false); setPreset('connector'); setCustom([]); };
   return (
@@ -104,9 +107,16 @@ export default function Credentials() {
       </Panel>
       <p className="text-muted mt-3">Never put a secret key in browser or mobile code. <Link to="/docs/security">Security guide</Link></p>
 
-      <Modal show={creating} onHide={closeCreate} centered aria-labelledby="new-key"><form noValidate onSubmit={form.submit(async (v) => {
+      {stepUp.dialog}
+      <Modal show={creating && !stepUp.asking} onHide={closeCreate} centered aria-labelledby="new-key"><form noValidate onSubmit={form.submit(async (v) => {
         if (!chosen.length) throw new Error('Choose at least one permission');
-        const { data } = await api.post(path, { name: v.name, expiresInDays: v.expiresInDays ? Number(v.expiresInDays) : null, scopes: chosen });
+        let data;
+        try {
+          ({ data } = await stepUp.run(() => api.post(path, { name: v.name, expiresInDays: v.expiresInDays ? Number(v.expiresInDays) : null, scopes: chosen })));
+        } catch (error) {
+          if (error.cancelled) return;
+          throw error;
+        }
         client.invalidateQueries(); form.reset(); closeCreate(); setSecret(data);
       })}>
         <Modal.Header closeButton><Modal.Title id="new-key" as="h2">New API key</Modal.Title></Modal.Header>
@@ -131,7 +141,7 @@ export default function Credentials() {
         </Modal.Body>
         <Modal.Footer><Button variant="outline" onClick={closeCreate}>Cancel</Button><Button type="submit" disabled={form.busy || !chosen.length}>{form.busy ? 'Creating…' : 'Create key'}</Button></Modal.Footer>
       </form></Modal>
-      <ConfirmDialog show={Boolean(rotating)} title={`Rotate "${rotating?.name}"`} confirmLabel="Create new key" busy={rotate.isPending} disabled={!keep.length} onClose={() => setRotating(null)} onConfirm={() => rotate.mutate()}>
+      <ConfirmDialog show={Boolean(rotating) && !stepUp.asking} title={`Rotate "${rotating?.name}"`} confirmLabel="Create new key" busy={rotate.isPending} disabled={!keep.length} onClose={() => setRotating(null)} onConfirm={() => rotate.mutate()}>
         <p>You get a new key to put on your server.</p><label className="form-label mt-3" htmlFor="grace">The old key</label><select id="grace" className="form-select" value={grace} onChange={(e) => setGrace(e.target.value)}>{GRACE.map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select>
         {rotating && catalog && (
           <div className="mt-3">

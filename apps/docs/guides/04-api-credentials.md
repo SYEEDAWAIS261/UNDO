@@ -36,7 +36,7 @@ Each key may do only what it was given. Choose the smallest set that the applica
 
 - **Application connector** (recommended): Record changes and Apply restores. This is all a backend needs to record changes and apply approved restores.
 - **Developer**: also Read history, Request restores and Report incidents, for your own scripts and tools.
-- **Custom**: any permissions you choose. Approve restores is offered only here.
+- **Custom**: any permissions you choose. Approve restores is offered only here. In a project that asks for a new authenticator code before approving, creating or rotating such a key asks for one too.
 
 The key created with a new project has the Developer permissions. A key created through the API without `scopes` gets the Application connector permissions.
 

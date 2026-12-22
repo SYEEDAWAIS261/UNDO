@@ -8,6 +8,7 @@ import { ConfirmDialog, Empty, Note, QueryView } from '../../components/Feedback
 import { DataTable, FilterSelect, Pager, ProjectFilter, RecordName, Time, useFilters } from '../../components/Lists.jsx';
 import { DemoChip, Status } from '../../components/Status.jsx';
 import { plural } from '../../utils/format.js';
+import { useStepUp } from '../../components/TwoFactor.jsx';
 
 const STATUSES = [['', 'All restores'], ['PENDING_APPROVAL', 'Waiting for approval'], ['QUEUED,EXECUTING', 'In progress'], ['SUCCEEDED', 'Restored'], ['FAILED,CONFLICT', 'Failed or conflict'], ['CANCELLED,EXPIRED', 'Cancelled or expired']];
 const MODE = { fields: 'Selected fields', record: 'Whole record', recreate: 'Deleted record' };
@@ -17,7 +18,9 @@ export default function RecoveryCenter() {
   const [confirming, setConfirming] = useState(false);
   const query = useGet('/recovery/requests', { projectId: f.projectId, status: f.status, batchId: f.batchId, page: f.page }, { keep: true, refetchInterval: 5000 });
   const waiting = useGet('/recovery/requests', { batchId: f.batchId, status: 'PENDING_APPROVAL', limit: 1 }, { enabled: Boolean(f.batchId), refetchInterval: 5000 });
-  const approveAll = useAct(() => api.post(`/recovery/batches/${f.batchId}/approve`), {
+  const stepUp = useStepUp();
+  // The list does not describe the project's setting: the server's STEP_UP_REQUIRED opens the code dialog.
+  const approveAll = useAct(() => stepUp.run(() => api.post(`/recovery/batches/${f.batchId}/approve`)), {
     success: (r) => `${plural(r.approved, 'restore')} approved${r.conflicts ? `, ${r.conflicts} stopped by conflicts` : ''}${r.failed.length ? `, ${r.failed.length} could not be approved` : ''}`,
     onSuccess: () => setConfirming(false),
   });
@@ -50,9 +53,10 @@ export default function RecoveryCenter() {
           )}
         </QueryView>
       </div>
-      <ConfirmDialog show={confirming} title={`Approve ${plural(waitingCount, 'restore')}`} confirmLabel="Approve all" tone="restore" busy={approveAll.isPending} onClose={() => setConfirming(false)} onConfirm={() => approveAll.mutate()}>
+      <ConfirmDialog show={confirming && !stepUp.asking} title={`Approve ${plural(waitingCount, 'restore')}`} confirmLabel="Approve all" tone="restore" busy={approveAll.isPending} onClose={() => setConfirming(false)} onConfirm={() => approveAll.mutate()}>
         Your application will write these values to its database. A record that changed in the meantime is skipped and reported as a conflict.
       </ConfirmDialog>
+      {stepUp.dialog}
     </>
   );
 }

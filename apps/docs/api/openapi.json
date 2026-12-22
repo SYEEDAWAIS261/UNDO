@@ -757,7 +757,7 @@
           "Account"
         ],
         "summary": "Whether two-factor authentication is on",
-        "description": "Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt }`. The recovery codes themselves are never returned here.",
+        "description": "Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt, stepUpFreshUntil }`. The recovery codes themselves are never returned here. `stepUpFreshUntil` is when the current session's last step-up stops counting, or null.",
         "operationId": "get_me_two_factor",
         "security": [
           {
@@ -765,6 +765,64 @@
           }
         ],
         "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/verify": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Confirm a sensitive action with an authenticator code (step-up)",
+        "description": "Proves again that you hold your authenticator app. Only a code from the app is accepted, never a recovery code, and each code works once. The proof belongs to the current session and counts for `STEP_UP_MINUTES` minutes (5 by default): projects that require it ask for it before a person approves a restore. Answers `{ freshUntil }`; `409 TWO_FACTOR_NOT_ENABLED` without two-factor authentication.",
+        "operationId": "post_me_two_factor_verify",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Success",
@@ -1357,6 +1415,7 @@
           "Projects"
         ],
         "summary": "Update a project and its settings",
+        "description": "`requireStepUpForApproval` makes people confirm a code from their authenticator app before approving restores. Changing it needs two-factor authentication on your account (409 `TWO_FACTOR_NOT_ENABLED`) and a confirmation in this session within `STEP_UP_MINUTES` (403 `STEP_UP_REQUIRED`, see `POST /me/two-factor/verify`). While it is on, turning `allowApiApproval` on needs the same.",
         "operationId": "patch_projects_id",
         "security": [
           {
@@ -1428,6 +1487,9 @@
                     ]
                   },
                   "allowApiApproval": {
+                    "type": "boolean"
+                  },
+                  "requireStepUpForApproval": {
                     "type": "boolean"
                   }
                 }
@@ -1644,7 +1706,7 @@
           "Credentials"
         ],
         "summary": "Create an API key",
-        "description": "The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later.",
+        "description": "The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).",
         "operationId": "post_projects_id_credentials",
         "security": [
           {
@@ -1740,7 +1802,7 @@
           "Credentials"
         ],
         "summary": "Replace an API key",
-        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key's scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING.",
+        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key's scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).",
         "operationId": "post_projects_id_credentials_rotate",
         "security": [
           {
@@ -4881,7 +4943,7 @@
           "Recovery"
         ],
         "summary": "Approve a restore",
-        "description": "API keys can approve only when the project setting \"Allow API approval\" is on. If the record changed since the request, the result has status CONFLICT and nothing is written.\n\nAccepts a signed-in user or a signed API request.\n\nAPI key scopes: restores:approve. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
+        "description": "API keys can approve only when the project setting \"Allow API approval\" is on. If the record changed since the request, the result has status CONFLICT and nothing is written. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked.\n\nAccepts a signed-in user or a signed API request.\n\nAPI key scopes: restores:approve. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_recovery_requests_id_approve",
         "security": [
           {
@@ -4985,6 +5047,7 @@
           "Recovery"
         ],
         "summary": "Approve every waiting restore of a batch",
+        "description": "Restores requested from an incident form a batch. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.",
         "operationId": "post_recovery_batches_id_approve",
         "security": [
           {

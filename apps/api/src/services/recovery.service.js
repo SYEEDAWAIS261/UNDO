@@ -13,6 +13,7 @@ import { describeDestination, planRecovery } from './recovery-plan.service.js';
 import { assertPlanFeature } from './usage.service.js';
 import { getState, sameValue, valueAt } from './state.service.js';
 import { hasScope, insufficientScope } from './scope.service.js';
+import { requireFreshStepUp, stepUpFreshUntil } from './two-factor.service.js';
 
 const { canonicalJson, diff, isEqual } = shared;
 const APPROVAL_DAYS = 7;
@@ -137,11 +138,32 @@ function assertMayApprove({ auth, project, role, request }) {
   }
 }
 
-/** Approves a request, after checking once more that the record has not changed since. */
-export async function approveRequest({ auth, project, request, role, req }) {
+const approverNeedsTwoFactor = () => forbidden('This project asks approvers for a code from their authenticator app. Turn on two-factor authentication under Account security', 'TWO_FACTOR_REQUIRED_FOR_APPROVAL');
+
+/** What a person needs before approving in this project, for the dashboard. API keys never step up. */
+export function approvalStepUp(auth, project) {
+  const person = auth.type === 'user';
+  return {
+    required: person && Boolean(project.settings.recovery.requireStepUpForApproval),
+    twoFactorEnabled: person && Boolean(auth.user.twoFactorEnabledAt),
+    freshUntil: person ? stepUpFreshUntil(auth.session) : null,
+  };
+}
+
+/**
+ * Approves a request, after checking once more that the record has not changed since. `asOf` is the
+ * moment a fresh step-up is checked against: a batch passes one moment for all of its requests, so it
+ * cannot expire halfway through.
+ */
+export async function approveRequest({ auth, project, request, role, req, asOf = new Date() }) {
   assertMayApprove({ auth, project, role, request });
   if (request.status !== 'PENDING_APPROVAL') throw conflict('NOT_PENDING', `This restore is already ${request.status}`);
   if (request.expiresAt <= new Date()) throw conflict('REQUEST_EXPIRED', 'This request expired. Create a new one');
+  // People only: an API key's approval is governed by allowApiApproval, unchanged. Checked before
+  // anything is written, the conflict result included.
+  if (auth.type === 'user' && project.settings.recovery.requireStepUpForApproval) {
+    await requireFreshStepUp(auth, { asOf, noTwoFactor: approverNeedsTwoFactor });
+  }
 
   const { changes, record } = decodePayload(request.payload);
   const current = await getState(request);

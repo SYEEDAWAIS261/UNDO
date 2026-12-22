@@ -123,7 +123,7 @@ export const historyRoutes = [
     description: 'Nothing is written. `mode: "fields"` covers the fields this event changed; `mode: "record"` returns the whole record to this version.',
     handler: async ({ auth, body }) => {
       const { doc, project, role } = await requireOwned(auth, Event, body.eventId, 'event:read', 'Event');
-      return { ...presentPlan(await planRecovery(project, doc, body)), approval: project.settings.recovery.approval, role };
+      return { ...presentPlan(await planRecovery(project, doc, body)), approval: project.settings.recovery.approval, role, stepUp: recovery.approvalStepUp(auth, project) };
     },
   },
   {
@@ -154,12 +154,12 @@ export const historyRoutes = [
     method: 'get', path: '/recovery/requests/:id', auth: both, scopes: ['history:read'], tag: 'Recovery', summary: 'One restore request', params: id,
     handler: async ({ auth, params }) => {
       const { doc, project, role } = await requireOwned(auth, RecoveryRequest, params.id, 'event:read', 'Restore request');
-      return { ...(await recovery.serializeRequest(doc, project, { detail: true })), role, approval: project.settings.recovery.approval, requestedByYou: auth.type === 'user' && String(doc.requestedBy.user) === String(auth.user._id) };
+      return { ...(await recovery.serializeRequest(doc, project, { detail: true })), role, approval: project.settings.recovery.approval, requestedByYou: auth.type === 'user' && String(doc.requestedBy.user) === String(auth.user._id), stepUp: recovery.approvalStepUp(auth, project) };
     },
   },
   {
     method: 'post', path: '/recovery/requests/:id/approve', auth: both, scopes: ['restores:approve'], tag: 'Recovery', summary: 'Approve a restore', params: id,
-    description: 'API keys can approve only when the project setting "Allow API approval" is on. If the record changed since the request, the result has status CONFLICT and nothing is written.',
+    description: 'API keys can approve only when the project setting "Allow API approval" is on. If the record changed since the request, the result has status CONFLICT and nothing is written. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked.',
     handler: async ({ auth, params, req }) => {
       const { doc, project, role } = await requireOwned(auth, RecoveryRequest, params.id, 'event:read', 'Restore request');
       return recovery.serializeRequest(await recovery.approveRequest({ auth, project, request: doc, role, req }), project, { detail: true });
@@ -174,14 +174,18 @@ export const historyRoutes = [
   },
   {
     method: 'post', path: '/recovery/batches/:id/approve', auth: 'user', tag: 'Recovery', summary: 'Approve every waiting restore of a batch', params: id,
+    description: 'Restores requested from an incident form a batch. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.',
     handler: async ({ auth, params, req }) => {
       const requests = await RecoveryRequest.find({ batchId: params.id, status: 'PENDING_APPROVAL' }).limit(1000);
       if (!requests.length) throw notFound('Waiting batch');
       const summary = { approved: 0, conflicts: 0, failed: [] };
       const { project, role } = await requireOwned(auth, RecoveryRequest, requests[0].publicId, 'event:read', 'Waiting batch');
+      // One moment for the whole batch: a step-up that is fresh for the first request is fresh for all.
+      // A refusal (403) of the first request stops the loop before anything is approved.
+      const asOf = new Date();
       for (const request of requests) {
         try {
-          const result = await recovery.approveRequest({ auth, project, request, role, req });
+          const result = await recovery.approveRequest({ auth, project, request, role, req, asOf });
           if (result.status === 'CONFLICT') summary.conflicts += 1; else summary.approved += 1;
         } catch (error) {
           if (error.status === 403) throw error;

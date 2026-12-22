@@ -92,7 +92,7 @@ describe('setup', () => {
     expect(stored.enabledAt).toBeUndefined();
 
     const status = await account.get('/me/two-factor').expect(200);
-    expect(status.body.data).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0, recoveryCodesGeneratedAt: null });
+    expect(status.body.data).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0, recoveryCodesGeneratedAt: null, stepUpFreshUntil: null });
     expect((await account.get('/me').expect(200)).body.data.twoFactorEnabled).toBe(false);
     const audits = await AuditLog.find({ 'actor.user': account.user._id }).lean();
     expect(audits.map((a) => a.action)).toContain('user.2fa_setup_started');

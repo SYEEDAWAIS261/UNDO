@@ -32,6 +32,7 @@ export function useAct(action, { success, quiet = false, onSuccess, keepPending 
       if (keepPending) await refreshed;
       await onSuccess?.(result?.data, variables);
     },
-    onError: (error) => { if (!quiet) toast.error(error.message); },
+    // A step-up the person cancelled is a choice, not a failure.
+    onError: (error) => { if (!quiet && !error.cancelled) toast.error(error.message); },
   });
 }

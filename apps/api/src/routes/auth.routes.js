@@ -105,8 +105,14 @@ export const authRoutes = [
   },
   {
     method: 'get', path: '/me/two-factor', auth: 'user', tag, summary: 'Whether two-factor authentication is on',
-    description: 'Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt }`. The recovery codes themselves are never returned here.',
-    handler: ({ auth: who }) => twoFactor.twoFactorStatus(who.user._id),
+    description: 'Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt, stepUpFreshUntil }`. The recovery codes themselves are never returned here. `stepUpFreshUntil` is when the current session\'s last step-up stops counting, or null.',
+    handler: async ({ auth: who }) => ({ ...(await twoFactor.twoFactorStatus(who.user._id)), stepUpFreshUntil: twoFactor.stepUpFreshUntil(who.session) }),
+  },
+  {
+    method: 'post', path: '/me/two-factor/verify', auth: 'user', tag, limiter: authLimiter, summary: 'Confirm a sensitive action with an authenticator code (step-up)',
+    description: `Proves again that you hold your authenticator app. Only a code from the app is accepted, never a recovery code, and each code works once. The proof belongs to the current session and counts for \`STEP_UP_MINUTES\` minutes (5 by default): projects that require it ask for it before a person approves a restore. Answers \`{ freshUntil }\`; \`409 TWO_FACTOR_NOT_ENABLED\` without two-factor authentication.`,
+    body: z.object({ code: z.string().min(1, 'is required').max(20) }),
+    handler: ({ auth: who, body, req }) => twoFactor.stepUp(who, body, req),
   },
   {
     method: 'post', path: '/me/two-factor/setup', auth: 'user', tag, limiter: authLimiter, summary: 'Start setting up two-factor authentication',

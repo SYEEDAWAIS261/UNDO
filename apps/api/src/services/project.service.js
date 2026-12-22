@@ -13,6 +13,7 @@ import { notify } from './notification.service.js';
 import { assertPlanFeature, assertPlanLimit, organizationPlan } from './usage.service.js';
 import shared from '@undo/shared';
 import { effectiveScopes, isLegacyCredential } from './scope.service.js';
+import { requireFreshStepUp } from './two-factor.service.js';
 
 const PURGE_AFTER_DAYS = 30;
 
@@ -22,6 +23,7 @@ export const serializeProject = (p, role) => ({
   settings: {
     retentionDays: p.settings.retentionDays, excludedFields: p.settings.excludedFields,
     approval: p.settings.recovery.approval, allowApiApproval: p.settings.recovery.allowApiApproval,
+    requireStepUpForApproval: Boolean(p.settings.recovery.requireStepUpForApproval),
   },
   role, isDemo: p.isDemo, createdAt: p.createdAt,
 });
@@ -53,6 +55,28 @@ export async function createProject(auth, input, req) {
   return { project: serializeProject(project, 'owner'), credential };
 }
 
+const settingNeedsTwoFactor = () => conflict('TWO_FACTOR_NOT_ENABLED', 'This needs two-factor authentication. Turn it on under Account security first');
+
+/**
+ * Changes that need a fresh step-up: switching the approval step-up on or off, and, while it is on,
+ * opening API approval. Without the second, a stolen session could approve through an API key
+ * instead of a person. Sending a value that is already set changes nothing and needs nothing.
+ */
+function stepUpNeededFor(project, input) {
+  const policy = project.settings.recovery;
+  const required = Boolean(policy.requireStepUpForApproval);
+  const toggling = input.requireStepUpForApproval !== undefined && input.requireStepUpForApproval !== required;
+  const openingApi = input.allowApiApproval === true && !policy.allowApiApproval;
+  return toggling || (openingApi && (required || input.requireStepUpForApproval === true));
+}
+
+/** While approvers must step up, a key that may approve restores is made only after a fresh step-up. */
+async function assertKeyMayApprove(project, scopes, auth) {
+  if (project.settings.recovery.requireStepUpForApproval && scopes.includes('restores:approve')) {
+    await requireFreshStepUp(auth, { noTwoFactor: settingNeedsTwoFactor });
+  }
+}
+
 export async function updateProject(project, input, { auth, req }) {
   if (input.retentionDays !== undefined) {
     const plan = await organizationPlan(project.organization);
@@ -60,10 +84,11 @@ export async function updateProject(project, input, { auth, req }) {
     if (max !== null && input.retentionDays > max) throw badRequest('RETENTION_TOO_LONG', `The ${plan.name} plan keeps history for up to ${max} days`);
   }
   if (input.approval === 'two_person') await assertPlanFeature(project.organization, 'twoPersonApproval', 'Two-person approval');
+  if (stepUpNeededFor(project, input)) await requireFreshStepUp(auth, { noTwoFactor: settingNeedsTwoFactor });
 
   for (const key of ['name', 'description', 'environment', 'integrationType']) if (input[key] !== undefined) project[key] = input[key];
   for (const key of ['retentionDays', 'excludedFields']) if (input[key] !== undefined) project.settings[key] = input[key];
-  for (const key of ['approval', 'allowApiApproval']) if (input[key] !== undefined) project.settings.recovery[key] = input[key];
+  for (const key of ['approval', 'allowApiApproval', 'requireStepUpForApproval']) if (input[key] !== undefined) project.settings.recovery[key] = input[key];
   await project.save();
   if (input.excludedFields) await enqueue('privacy.scrub', { project: String(project._id) });
   await audit({ action: 'project.updated', auth, project: project._id, target: project.publicId, details: { changed: Object.keys(input) }, req });
@@ -150,7 +175,9 @@ export async function addCredential(project, input, { auth, req }) {
     throw conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
   }
   // Without a choice, a new key gets the smallest useful set: recording changes and applying restores.
-  const created = await createCredential(project, { ...input, scopes: input.scopes || shared.SCOPE_PRESETS.connector, createdBy: auth.user._id });
+  const scopes = input.scopes || shared.SCOPE_PRESETS.connector;
+  await assertKeyMayApprove(project, scopes, auth);
+  const created = await createCredential(project, { ...input, scopes, createdBy: auth.user._id });
   await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req, details: { scopes: created.scopes } });
   return created;
 }
@@ -170,6 +197,7 @@ export async function rotateCredential(project, { credentialId, graceMinutes, sc
   if (added.length) {
     throw unprocessable('SCOPE_WIDENING', `A replacement key can keep or drop permissions, never add them. The old key does not have: ${added.join(', ')}. Create a new key instead`, { added });
   }
+  await assertKeyMayApprove(project, scopes || held, auth);
   const created = await createCredential(project, { name: old.name, createdBy: auth.user._id, rotatedFrom: old.publicId, scopes: scopes || held });
   if (graceMinutes > 0) {
     const end = new Date(Date.now() + graceMinutes * 60_000);

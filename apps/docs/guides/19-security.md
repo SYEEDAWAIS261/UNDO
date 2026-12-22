@@ -3,6 +3,7 @@
 ## Your side
 
 - Turn on two-factor authentication under **Account security**, especially for project owners.
+- For production projects, turn on **Ask for a new authenticator code before a person approves a restore** in the project settings. A stolen session alone then cannot approve a restore.
 - Keep the secret key and the webhook secret in environment variables or a secret manager, on servers only.
 - Use a different project and key for each environment.
 - Rotate keys when someone with access leaves.
@@ -64,6 +65,7 @@ async function call(method, path, payload) {
 - The project is taken from the key. A project ID sent by the caller never gives access.
 - Secret keys are encrypted with AES-256-GCM and shown once. They are not hashed, because checking an HMAC needs the original.
 - Passwords are hashed with bcrypt. Sessions use short access tokens and rotating refresh tokens in an HttpOnly cookie.
+- Where a project asks for it, approving a restore needs a new authenticator code entered in the same session within the last few minutes (5 by default). The code is used up like any other, recovery codes are not accepted, and each accepted code is written to the audit log. Changing the setting, opening API approval and creating keys that can approve need a new code too.
 - Two-factor secrets are encrypted like API keys and shown only while you set them up. Each code is accepted once, and the number of tries is limited per sign-in and per person.
 - Recovery codes have 80 random bits each. Only a SHA-256 hash of each code, bound to its account, is stored, so they do not depend on the encryption key. A code is removed in the same step that accepts it, so it works exactly once, even when two attempts arrive together. Recovery codes count toward the same limit of tries as authenticator codes.
 - Creating new recovery codes needs the authenticator app; a recovery code is not enough.

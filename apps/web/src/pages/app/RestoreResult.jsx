@@ -9,6 +9,7 @@ import { recordPath } from '../../components/Lists.jsx';
 import { Value } from '../../components/Values.jsx';
 import { DemoChip, recoveryStatusLabel, Status } from '../../components/Status.jsx';
 import { approvalLabel, formatDate, plural } from '../../utils/format.js';
+import { useStepUp } from '../../components/TwoFactor.jsx';
 
 const ACTIVE = ['PENDING_APPROVAL', 'QUEUED', 'EXECUTING'];
 
@@ -30,13 +31,18 @@ export default function RestoreResult() {
   const query = useGet(`/recovery/requests/${id}`, {}, { refetchInterval: (q) => (ACTIVE.includes(q.state.data?.data.status) ? 1000 : false) });
   const [dialog, setDialog] = useState(null);
   const done = { onSuccess: () => setDialog(null) };
-  const approve = useAct(() => api.post(`/recovery/requests/${id}/approve`), { success: (r) => (r.status === 'CONFLICT' ? null : 'The restore was approved'), ...done });
+  const stepUp = useStepUp();
+  // `info` is the request's stepUp description: a code is asked first when the project needs one.
+  const approve = useAct((info) => stepUp.run(() => api.post(`/recovery/requests/${id}/approve`), { stepUp: info }), { success: (r) => (r.status === 'CONFLICT' ? null : 'The restore was approved'), ...done });
   const cancel = useAct(() => api.post(`/recovery/requests/${id}/cancel`), { success: 'The restore was cancelled', ...done });
 
   return (
     <QueryView query={query} rows={8}>{(r) => {
       const name = r.resourceLabel || r.resourceId;
-      const mayApprove = r.approval === 'member' ? r.role !== 'viewer' : r.role === 'owner' && !(r.approval === 'two_person' && r.requestedByYou);
+      const allowedToApprove = r.approval === 'member' ? r.role !== 'viewer' : r.role === 'owner' && !(r.approval === 'two_person' && r.requestedByYou);
+      // The project asks approvers for an authenticator code, and this person has no authenticator app.
+      const needsTwoFactor = allowedToApprove && r.stepUp?.required && !r.stepUp.twoFactorEnabled;
+      const mayApprove = allowedToApprove && !needsTwoFactor;
       const waiting = r.status === 'PENDING_APPROVAL';
       const live = r.conflict?.current || {};
       return (
@@ -49,7 +55,8 @@ export default function RestoreResult() {
             </>}><span className="row-flex"><Status type="recovery" value={r.status} /><DemoChip show={r.isDemo} /></span></PageHead>
           <div className="sections">
             <div role="status" aria-live="polite"><Outcome r={r} /></div>
-            {waiting && !mayApprove && <Note>Waiting for approval. Who can approve: {approvalLabel(r.approval).toLowerCase()}.</Note>}
+            {waiting && needsTwoFactor && <Note tone="warn">This project asks approvers for a code from their authenticator app. <Link to="/app/security">Turn on two-factor authentication</Link> to approve, or ask another approver.</Note>}
+            {waiting && !mayApprove && !needsTwoFactor && <Note>Waiting for approval. Who can approve: {approvalLabel(r.approval).toLowerCase()}.</Note>}
             <div className="split">
               <Panel title={r.mode === 'recreate' ? 'Values of the record' : 'Values'}>
                 <div className="panel-body"><div className="table-wrap"><table className="changes">
@@ -76,8 +83,9 @@ export default function RestoreResult() {
               </div>
             </div>
           </div>
-          <ConfirmDialog show={dialog === 'approve'} title="Approve this restore" confirmLabel="Approve and restore" tone="restore" busy={approve.isPending} onClose={() => setDialog(null)} onConfirm={() => approve.mutate()}>Your application will write {r.mode === 'recreate' ? 'the deleted record' : r.fields.join(', ')} to <strong>{name}</strong>. If the live record has changed, nothing is written.</ConfirmDialog>
+          <ConfirmDialog show={dialog === 'approve' && !stepUp.asking} title="Approve this restore" confirmLabel="Approve and restore" tone="restore" busy={approve.isPending} onClose={() => setDialog(null)} onConfirm={() => approve.mutate(r.stepUp)}>Your application will write {r.mode === 'recreate' ? 'the deleted record' : r.fields.join(', ')} to <strong>{name}</strong>. If the live record has changed, nothing is written.</ConfirmDialog>
           <ConfirmDialog show={dialog === 'cancel'} title="Cancel this restore" confirmLabel="Cancel restore" tone="danger" busy={cancel.isPending} onClose={() => setDialog(null)} onConfirm={() => cancel.mutate()}>Nothing will be written. You can request it again later.</ConfirmDialog>
+          {stepUp.dialog}
         </>
       );
     }}</QueryView>
