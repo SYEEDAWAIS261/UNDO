@@ -35,7 +35,13 @@
     "verify": "node scripts/verify-lifecycle.js",
     "smoke": "node scripts/smoke-test.js",
     "pack:sdk": "node scripts/pack-sdk.js",
+    "release:sdk": "node scripts/build-sdk-release.js",
+    "release:sdk:check": "node scripts/check-sdk-package.js",
     "keys:rotate": "npm run keys:rotate -w @undo/api --",
+    "backup": "node scripts/ops/backup.js",
+    "restore": "node scripts/ops/restore.js",
+    "drill": "node scripts/ops/drill.js",
+    "load": "node tests/load/run.js",
     "openapi": "npm run openapi -w @undo/api"
   },
   "dependencies": {

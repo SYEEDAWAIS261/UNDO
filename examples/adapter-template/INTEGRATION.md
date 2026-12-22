@@ -41,11 +41,13 @@ Also run `npm audit` in the application. In December 2026 it reports critical ad
 
 ## 2. Install the SDK
 
-It is not published to npm. In the UNDO folder, run `npm run pack:sdk`. Copy the three files from `dist/sdk` into the backend, for example into `vendor/`, and commit them:
+It is not on the npm registry yet. In the UNDO folder, run `npm run release:sdk -- --name @undo/sdk`. Copy the one file it writes, `dist/sdk-release/undo-sdk-1.0.0-rc.1.tgz`, into the backend, for example into `vendor/`, and commit it:
 
 ```bash
-npm install ./vendor/undo-shared-1.0.0.tgz ./vendor/undo-integration-core-1.0.0.tgz ./vendor/undo-sdk-1.0.0.tgz
+npm install ./vendor/undo-sdk-1.0.0-rc.1.tgz
 ```
+
+It replaces the three files of earlier builds (`undo-shared`, `undo-integration-core`, `undo-sdk`): remove those with `npm uninstall @undo/shared @undo/integration-core` and delete them from `vendor/`.
 
 ## 3. Add the adapter
 

@@ -148,3 +148,16 @@ it('reports "skipped" for an update without changes, without a request', async (
   expect(await result.commit()).toBeNull();
   expect(calls).toHaveLength(0);
 });
+
+describe('version', () => {
+  const sdk = createRequire(import.meta.url)('@undo/sdk');
+
+  it('exports its version and sends it in the form earlier SDKs used, then the Node.js version', async () => {
+    expect(sdk.version).toMatch(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
+    const { undo, calls } = client([ok]);
+    await undo.capture({ ...change, operation: 'UPDATE' });
+    expect(calls[0].headers['user-agent']).toBe(`undo-sdk-node/${sdk.version} node/${process.versions.node}`);
+    // The prefix that servers and logs may already read is unchanged.
+    expect(calls[0].headers['user-agent'].split(' ')[0]).toMatch(/^undo-sdk-node\/\S+$/);
+  });
+});

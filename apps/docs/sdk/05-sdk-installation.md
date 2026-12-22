@@ -4,21 +4,31 @@ The SDK needs Node.js 18 or newer. It works with `require` and with `import`.
 
 ## From this repository
 
-The package is not published to the npm registry yet. Build the packages and install them in your application:
+The SDK is not on the npm registry yet. Build the release package, one file with no dependencies, and install it in your application:
 
 ```bash
-# In the UNDO folder
-npm run pack:sdk
+# In the UNDO folder: the name is the one your code imports
+npm run release:sdk -- --name @undo/sdk
 
 # In your application
-npm install /path/to/UNDO/dist/sdk/*.tgz
+npm install /path/to/UNDO/dist/sdk-release/undo-sdk-1.0.0-rc.1.tgz
 ```
 
-After you publish the three packages to a registry you control, the usual command works:
+The build checks the package before it writes it: only the SDK's own files, no secrets, no dependencies, no install scripts, and both `require` and `import` load it. Keep the `.tgz` file with your application (for example in `vendor/`) so every install uses the same one.
 
-```bash
-npm install @undo/sdk
+Once the SDK is published, it is installed with `npm install` and its package name. The release notes give the name and the version.
+
+## require and import
+
+```js
+const { Undo } = require('@undo/sdk');
 ```
+
+```js
+import { Undo } from '@undo/sdk';
+```
+
+Both give the same objects. `version` holds the SDK's version, and every request carries it in the `User-Agent` header (`undo-sdk-node/1.0.0-rc.1 node/22.12.0`), which helps when you contact support.
 
 ## Create a client
 

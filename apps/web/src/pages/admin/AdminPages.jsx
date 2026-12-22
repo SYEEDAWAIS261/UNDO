@@ -91,6 +91,7 @@ export function AdminOverview() {
             <dt>Database</dt><dd>Answers in {h.databaseLatencyMs} ms{h.transactions ? ', transactions available' : ', no transactions (not a replica set)'}</dd>
             <dt>Background jobs</dt><dd>{h.jobs.queued} waiting, {h.jobs.running} running, {h.jobs.dead} failed</dd>
             <dt>Oldest waiting job</dt><dd>{h.oldestWaitingJobSeconds ? plural(h.oldestWaitingJobSeconds, 'second') : 'None overdue'}</dd>
+            <dt>Job workers</dt><dd>{h.workers?.length ? <>{h.workers.filter((w) => w.up).length} of {h.workers.length} reporting, last report {plural(h.workerLastSeenSeconds, 'second')} ago{h.workers.some((w) => !w.up) && <span className="text-danger">. A worker stopped reporting</span>}</> : <span className="text-danger">No worker has reported. Background jobs and restores do not run</span>}</dd>
             <dt>Email</dt><dd>{h.email.configured ? `Configured, ${h.email.failed} failed` : 'Not configured. Emails are not sent'}</dd>
             <dt>Payments</dt><dd>{sentence(h.payments)}</dd>
             <dt>Process</dt><dd>Node.js {h.nodeVersion}, {h.memoryMb} MB, up {plural(Math.floor(h.uptimeSeconds / 60), 'minute')}</dd>

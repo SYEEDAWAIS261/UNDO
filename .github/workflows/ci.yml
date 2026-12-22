@@ -57,10 +57,17 @@ jobs:
             sleep 2
           done
           echo "The standalone MongoDB did not start" && exit 1
+      - name: MongoDB Database Tools from the official image (for the real backup and restore test)
+        run: |
+          mkdir -p "$RUNNER_TEMP/mongo-tools"
+          for tool in mongodump mongorestore; do docker compose cp "mongo:/usr/bin/$tool" "$RUNNER_TEMP/mongo-tools/$tool"; done
+          "$RUNNER_TEMP/mongo-tools/mongodump" --version
+          echo "MONGO_TOOLS_DIR_REAL=$RUNNER_TEMP/mongo-tools" >> "$GITHUB_ENV"
       - run: npm run test:sdk
       - run: npm run test:api
         env:
           TEST_STANDALONE_URI: mongodb://127.0.0.1:27018/undo_standalone
+          REQUIRE_REAL_TOOLS: "true"
 
   e2e-linux:
     name: Browser tests (Linux)
@@ -129,14 +136,15 @@ jobs:
           retention-days: 7
 
   sdk-compat:
-    name: SDK package on Node ${{ matrix.node }}
+    name: SDK release package on Node ${{ matrix.node }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The SDK declares engines >=18. The test suites need Node 22.12 or later (vitest),
-        # so the package is built on Node 22 and checked with a dependency-free script.
-        node: [18, 20]
+        # Every major version from the SDK's engines (>=18) to the newest. The test suites need
+        # Node 22.12 or later (vitest), so the package is built on Node 22 and checked with a
+        # dependency-free script in an empty project, through require and through import.
+        node: [18, 20, 22, 24, 26]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -144,15 +152,102 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
-      - run: npm run pack:sdk
+      # The release's name is not decided in CI: the preferred name is used for the check only.
+      - run: npm run release:sdk -- --name @undo/sdk
       - uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node }}
-      - name: Install the packed SDK into an empty project and run the check
+      - name: Install the release package into an empty project and run the check
         run: |
           node --version
           mkdir "$RUNNER_TEMP/sdk-compat" && cd "$RUNNER_TEMP/sdk-compat"
           npm init -y > /dev/null
-          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/sdk/*.tgz
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE"/dist/sdk-release/*.tgz
+          test "$(ls node_modules/@undo)" = sdk
           cp "$GITHUB_WORKSPACE/tests/sdk-compat/run.cjs" .
-          node run.cjs
+          UNDO_SDK_PACKAGE=@undo/sdk node run.cjs
+
+  production-stack:
+    name: Production stack on official images
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROD: infrastructure/docker/docker-compose.prod.yml
+      TEST: infrastructure/docker/docker-compose.test.yml
+      COMPOSE: infrastructure/docker/docker-compose.prod.yml,infrastructure/docker/docker-compose.test.yml
+      ORIGIN: http://localhost:8080
+      # Read by the production file itself: http on localhost is accepted for a test stack only.
+      APP_URL: http://localhost:8080
+      ADMIN_EMAIL: ci-admin@example.com
+      # Read-only checks of the drill and the load test go through the test overlay's local port.
+      CHECK_URI: mongodb://127.0.0.1:27019/?directConnection=true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Generate throwaway secrets for this run
+        run: |
+          for name in JWT_SECRET ENCRYPTION_KEY BACKUP_ENCRYPTION_KEY UNDO_PASSWORD; do
+            value=$(openssl rand -hex 32)
+            # The password rule needs an uppercase letter, which hex never has (63 bytes, under bcrypt's 72).
+            if [ "$name" = UNDO_PASSWORD ]; then value="Pw1$(openssl rand -hex 30)"; fi
+            echo "::add-mask::$value"
+            echo "$name=$value" >> "$GITHUB_ENV"
+          done
+          mkdir -p stack-reports
+      - name: Start the stack (production file plus the test overlay)
+        run: docker compose -f "$PROD" -f "$TEST" up -d --build --wait --wait-timeout 300
+      - name: Base image digests used
+        run: |
+          for image in mongo:7.0 node:22-slim nginx:1.27-alpine; do
+            docker image inspect --format '{{index .RepoDigests 0}}' "$image" | tee -a stack-reports/image-digests.txt
+          done
+      - name: Health through nginx, and the worker's health check
+        run: |
+          curl -fsS "$ORIGIN/health/ready"
+          curl -fsS "$ORIGIN/health/live" | grep -q '"testInstallation":true'
+          test "$(docker inspect --format '{{.State.Health.Status}}' "$(docker compose -f "$PROD" ps -q worker)")" = healthy
+      - name: Create the test administrator
+        run: |
+          body=$(node -e "const p=process.env.UNDO_PASSWORD;console.log(JSON.stringify({name:'CI admin',email:process.env.ADMIN_EMAIL,password:p,confirmPassword:p,acceptTerms:true}))")
+          curl -fsS -X POST "$ORIGIN/api/v1/auth/register" -H 'content-type: application/json' -d "$body" > /dev/null
+          docker compose -f "$PROD" exec -T api node apps/api/src/scripts/create-admin.js "$ADMIN_EMAIL"
+      - name: Smoke test
+        run: node scripts/smoke-test.js "$ORIGIN" "$ADMIN_EMAIL"
+      - name: Disaster-recovery drill (backup, restore to a scratch database, compare, keys, API on the copy)
+        run: npm run drill -- --db undo --mode docker --compose "$COMPOSE" --out stack-reports/drill --smoke-email "$ADMIN_EMAIL"
+        env:
+          MONGODB_URI: ${{ env.CHECK_URI }}
+          TEST_INSTALLATION: "true"
+      - name: The same drill from the ops container, the way a production server runs it (no MongoDB port)
+        run: |
+          docker compose -f "$PROD" -f "$TEST" --profile ops build ops --build-arg APP_COMMIT="$GITHUB_SHA"
+          docker compose -f "$PROD" -f "$TEST" --profile ops run --rm ops scripts/ops/drill.js --db undo --out /backups/drill --smoke-email "$ADMIN_EMAIL"
+          sudo cp -r backups/drill stack-reports/drill-ops && sudo chown -R "$(id -u)" stack-reports/drill-ops
+      - name: Load and fault test (must pass), with lost answers and an API restart
+        run: npm run load -- --target "$ORIGIN" --email "$ADMIN_EMAIL" --mongo-db undo --rate 50 --duration 120 --lost-answers 0.02 --restart-api 60 --compose "$COMPOSE" --out stack-reports/load-faults
+        env:
+          LOAD_PASSWORD: ${{ env.UNDO_PASSWORD }}
+          LOAD_MONGODB_URI: ${{ env.CHECK_URI }}
+      - name: Benchmark, 200 events/s for 5 minutes on the 2-CPU API container (recorded, not enforced)
+        # A shared runner is not the benchmark machine, so this step reports and does not fail the job.
+        continue-on-error: true
+        run: npm run load -- --target "$ORIGIN" --email "$ADMIN_EMAIL" --mongo-db undo --rate 200 --duration 300 --compose "$COMPOSE" --out stack-reports/benchmark
+        env:
+          LOAD_PASSWORD: ${{ env.UNDO_PASSWORD }}
+          LOAD_MONGODB_URI: ${{ env.CHECK_URI }}
+      - name: Container logs on failure
+        if: failure()
+        run: docker compose -f "$PROD" logs --no-color > stack-reports/containers.log
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: production-stack-reports
+          path: stack-reports
+          retention-days: 14
+      - name: Remove the stack and its data
+        if: always()
+        run: docker compose -f "$PROD" -f "$TEST" down -v

@@ -1,11 +1,15 @@
 import { EventEmitter } from 'node:events';
-import { Job } from '../models/index.js';
+import os from 'node:os';
+import { Job, WorkerHeartbeat } from '../models/index.js';
 import { newToken } from '../utils/crypto.js';
 import { logger } from '../config/logger.js';
 
 const LEASE_MS = 60_000;
 const POLL_MS = 500;
 const CONCURRENCY = 5;
+/** How often a worker reports that it is alive, and after how long without a report it counts as down. */
+export const HEARTBEAT_MS = 30_000;
+export const WORKER_STALE_MS = 90_000;
 const signal = new EventEmitter();
 
 /**
@@ -99,6 +103,20 @@ export function startWorker(handlers, { schedule = [] } = {}) {
     }
   })();
 
+  // Liveness: one document per worker process. A failed write is logged and retried next time;
+  // it never stops the worker.
+  const workerId = `${os.hostname()}:${process.pid}`;
+  const startedAt = new Date();
+  let lastBeat = Promise.resolve();
+  const beat = () => { lastBeat = WorkerHeartbeat.updateOne(
+    { _id: workerId },
+    { $set: { host: os.hostname(), pid: process.pid, startedAt, seenAt: new Date(), jobsRunning: active.size } },
+    { upsert: true },
+  ).catch((err) => logger.warn({ err: err.message }, 'Could not record the worker heartbeat')); };
+  const heart = setInterval(beat, HEARTBEAT_MS);
+  heart.unref?.();
+  beat();
+
   // Each period has its own key, so several workers still queue a recurring job once.
   const recur = async () => {
     for (const { type, everyMs } of schedule) {
@@ -111,9 +129,13 @@ export function startWorker(handlers, { schedule = [] } = {}) {
   return async () => {
     stopped = true;
     clearInterval(ticker);
+    clearInterval(heart);
     signal.off('job', onJob);
     wake();
     await loop;
     await Promise.allSettled(active);
+    // A clean stop removes this worker at once, instead of leaving it to be reported as down.
+    await lastBeat;
+    await WorkerHeartbeat.deleteOne({ _id: workerId }).catch(() => {});
   };
 }

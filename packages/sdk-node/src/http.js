@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { HEADERS, signRequest } = require('@undo/shared');
+const { USER_AGENT } = require('./version');
 const { UndoApiError, UndoNetworkError } = require('./errors');
 
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
@@ -50,7 +51,7 @@ class HttpTransport {
         headers: {
           accept: 'application/json',
           ...(payload ? { 'content-type': 'application/json' } : {}),
-          'user-agent': 'undo-sdk-node/1.0.0',
+          'user-agent': USER_AGENT,
           [HEADERS.key]: this.publicKey,
           [HEADERS.timestamp]: String(timestamp),
           [HEADERS.nonce]: nonce,

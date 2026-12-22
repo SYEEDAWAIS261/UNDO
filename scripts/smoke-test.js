@@ -7,7 +7,9 @@
 // email address and room for one more project.
 import { Undo } from '@undo/sdk';
 
-const [origin, email] = process.argv.slice(2);
+// --api-only skips the web-app check, for an API process on its own (the recovery drill's copy).
+const apiOnly = process.argv.includes('--api-only');
+const [origin, email] = process.argv.slice(2).filter((a) => a !== '--api-only');
 const password = process.env.UNDO_PASSWORD;
 if (!origin || !email || !password) {
   console.error("Usage: UNDO_PASSWORD='...' node scripts/smoke-test.js https://undo.example.com you@example.com");
@@ -32,7 +34,7 @@ function expect(condition, message) { if (!condition) throw new Error(message); 
 const record = { price: 58000, stock: 7 };
 let project;
 try {
-  await step('web app is served', async () => expect((await (await fetch(origin)).text()).includes('<div id="root">'), 'The web app did not load'));
+  if (!apiOnly) await step('web app is served', async () => expect((await (await fetch(origin)).text()).includes('<div id="root">'), 'The web app did not load'));
   await step('sign in', async () => { ({ accessToken: token } = await call('POST', '/auth/login', { email, password })); });
   const created = await step('create a project', () => call('POST', '/projects', { name: `Smoke test ${new Date().toISOString()}`, environment: 'staging' }));
   project = created.project;

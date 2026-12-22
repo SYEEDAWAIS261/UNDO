@@ -1,0 +1,149 @@
+name: Release SDK
+
+# Publishes the SDK release package to npm. Only a tag "sdk-v<version>" starts it, and the publish job
+# waits for a person to approve it in the "npm-release" environment (Settings > Environments: add
+# required reviewers there). See packages/sdk-node/RELEASE.md for the steps around it.
+on:
+  push:
+    tags: ["sdk-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-sdk
+  cancel-in-progress: false
+
+# Actions are pinned to full commit SHAs (a tag can be moved; a commit cannot). The comment names the tag.
+jobs:
+  build:
+    name: Build and check the release package
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.release.outputs.name }}
+      version: ${{ steps.release.outputs.version }}
+      file: ${{ steps.release.outputs.file }}
+      sha256: ${{ steps.release.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+      - name: The package name has been decided
+        env:
+          NAME: ${{ vars.SDK_PACKAGE_NAME }}
+        run: |
+          if [ -z "$NAME" ]; then
+            echo "::error::The repository variable SDK_PACKAGE_NAME is not set. The package name must be decided and its npm scope confirmed first (packages/sdk-node/RELEASE.md)."
+            exit 1
+          fi
+      - name: The tag matches the SDK version and is on the default branch
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          version=$(node -p "require('./packages/sdk-node/src/version.js').SDK_VERSION")
+          if [ "${GITHUB_REF_NAME#sdk-v}" != "$version" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match version.js ($version)"; exit 1
+          fi
+          git merge-base --is-ancestor "$GITHUB_SHA" "origin/$DEFAULT_BRANCH" || { echo "::error::The tagged commit is not on $DEFAULT_BRANCH"; exit 1; }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run test:sdk
+      - run: docker compose up -d --wait mongo
+      - name: Lifecycle of the built package against a real API
+        run: npx vitest run --config tests/vitest.api.config.js tests/api/sdk-release.test.js
+      - name: Build and check the release package
+        id: release
+        env:
+          NAME: ${{ vars.SDK_PACKAGE_NAME }}
+        run: |
+          npm run release:sdk -- --name "$NAME"
+          file=$(cd dist/sdk-release && ls *.tgz)
+          {
+            echo "name=$NAME"
+            echo "version=$(node -p "require('./dist/sdk-release/package/package.json').version")"
+            echo "file=$file"
+            echo "sha256=$(sha256sum "dist/sdk-release/$file" | cut -d' ' -f1)"
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-release
+          path: dist/sdk-release/*.tgz
+          if-no-files-found: error
+          retention-days: 30
+
+  compat:
+    name: Install and check on Node ${{ matrix.node }}
+    needs: build
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        node: [18, 20, 22, 24, 26]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: tests/sdk-compat
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-release
+          path: release
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Install the exact file into an empty project and run the check
+        env:
+          NAME: ${{ needs.build.outputs.name }}
+          FILE: ${{ needs.build.outputs.file }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          echo "$SHA256  release/$FILE" | sha256sum -c -
+          mkdir "$RUNNER_TEMP/app" && cd "$RUNNER_TEMP/app"
+          npm init -y > /dev/null
+          npm install --no-audit --no-fund "$GITHUB_WORKSPACE/release/$FILE"
+          cp "$GITHUB_WORKSPACE/tests/sdk-compat/run.cjs" .
+          UNDO_SDK_PACKAGE="$NAME" node run.cjs
+
+  publish:
+    name: Publish to npm (after approval)
+    needs: [build, compat]
+    runs-on: ubuntu-latest
+    # Required reviewers on this environment are the approval step. Without them it would not wait.
+    environment: npm-release
+    permissions:
+      contents: read
+      # Trusted publishing: npm exchanges this job's OIDC token for a short-lived publish token, so no
+      # npm token is stored anywhere. npm adds provenance on its own.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sdk-release
+          path: release
+      # No registry-url: it would set NODE_AUTH_TOKEN, which overrides the OIDC exchange.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: The file is the one that was built and checked
+        env:
+          FILE: ${{ needs.build.outputs.file }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: echo "$SHA256  release/$FILE" | sha256sum -c -
+      - name: npm supports trusted publishing (11.5.1 or later)
+        run: |
+          npm --version
+          node -e "const [a,b,c]=process.argv[1].split('.').map(Number); process.exit(a>11||(a===11&&(b>5||(b===5&&c>=1)))?0:1)" "$(npm --version)" \
+            || { echo "::error::npm $(npm --version) is too old for trusted publishing"; exit 1; }
+      - name: Publish
+        env:
+          FILE: ${{ needs.build.outputs.file }}
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          # A pre-release such as 1.0.0-rc.1 goes to "next", so "npm install <name>" does not pick it.
+          case "$VERSION" in *-*) tag=next ;; *) tag=latest ;; esac
+          npm publish "release/$FILE" --access public --tag "$tag"

@@ -42,7 +42,7 @@ The API is a Node.js process, the worker is the same code started with `worker.j
 | Part | How |
 | --- | --- |
 | API | `npm ci --omit=dev`, then `node apps/api/src/server.js` with `NODE_ENV=production`. Health checks: `/health/live`, `/health/ready` |
-| Worker | `node apps/api/src/worker.js`. Set `WORKER_INLINE=false` for the API. Several workers may run |
+| Worker | `node apps/api/src/worker.js`. Set `WORKER_INLINE=false` for the API. Several workers may run. Health check: `node apps/api/src/scripts/worker-health.js` (exit 0 while the worker on that host reports in) |
 | Web | `npm run build`, then serve `apps/web/dist`. Unknown paths must return `index.html` |
 
 Serve the web app and `/api` from the **same domain**. The refresh cookie is limited to it (`SameSite=Lax`). The web app expects the API under `/api/v1`.
@@ -54,7 +54,9 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 - [ ] `RATE_LIMIT_STORE` is `mongo` (the default). The API logs a warning at start-up if it is `memory` in production.
 - [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API, webhook and two-factor secrets are unusable.
 - [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
-- [ ] MongoDB needs a password or is reachable only from the API, and it is backed up. Test restoring the backup.
+- [ ] MongoDB needs a password or is reachable only from the API.
+- [ ] Backups run with a `BACKUP_ENCRYPTION_KEY` of their own, kept apart from the backups, and a restore was tested with a drill on a test installation. See [BACKUP-AND-RECOVERY.md](BACKUP-AND-RECOVERY.md).
+- [ ] `TEST_INSTALLATION` is not set. It is only for test stacks (see [LOAD-TESTING.md](LOAD-TESTING.md)).
 - [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.
 - [ ] Prices and limits are right in **Platform administration → Plans**. No payment provider is connected.
 
@@ -75,7 +77,11 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 **Growth.** Events are the largest collection. Retention removes old ones every 6 hours, and `ARCHIVE_DIR` keeps compressed copies. All event indexes start with `project`, which is also the natural shard key.
 
-**Monitoring.** `/health/ready` reports the database. **Platform administration** shows failed and overdue jobs. Logs are JSON lines without request bodies.
+**Monitoring.** `/health/ready` reports the database; nginx in the Compose stack passes `/health/` through, so an uptime check can use the public address. **Platform administration** shows failed and overdue jobs, and the job workers that have reported, each marked as down after 90 seconds without a report; the Compose worker's health check fails when its worker stops reporting. Logs are JSON lines without request bodies.
+
+**Overload.** Each API process works on at most `MAX_INFLIGHT_REQUESTS` requests at once (256 by default). Past that, new requests are answered 503 `SERVER_BUSY` with `Retry-After: 1` before any work is done, and the process logs a warning at most every 10 seconds. SDKs retry them and the dashboard retries loading its pages; an action refused this way shows the message and can simply be repeated, since nothing was done. Without the limit an overloaded process keeps accepting work until it runs out of memory. Add API instances when this warning appears regularly. Capacity figures and how to measure them: [LOAD-TESTING.md](LOAD-TESTING.md).
+
+**Backups and disaster recovery**: [BACKUP-AND-RECOVERY.md](BACKUP-AND-RECOVERY.md).
 
 **Changing `JWT_SECRET`** invalidates access tokens. People stay signed in, because their browser gets a new one.
 

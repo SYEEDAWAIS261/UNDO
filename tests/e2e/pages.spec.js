@@ -71,6 +71,18 @@ for (const [name, width] of SIZES) {
   });
 }
 
+test('the admin overview shows the job workers that report in', async ({ page }) => {
+  await page.goto('/login');
+  await page.getByLabel('Email address').fill(email);
+  await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await page.waitForURL('**/app');
+  await page.goto('/admin');
+  const health = page.locator('dl').filter({ hasText: 'Job workers' });
+  await expect(health.locator('dt', { hasText: 'Job workers' })).toBeVisible();
+  await expect(health.locator('dt:has-text("Job workers") + dd')).toHaveText(/^\d+ of \d+ reporting, last report \d+ seconds? ago$/);
+});
+
 test('the landing page example restores one field and keeps the rest', async ({ page }) => {
   await page.goto('/');
   const demo = page.locator('.demo');

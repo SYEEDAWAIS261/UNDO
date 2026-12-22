@@ -6,12 +6,14 @@ import { ensurePlans } from './services/plan.service.js';
 import { warnAboutSecretKeys } from './services/secret-rotation.service.js';
 import { warnAboutRateLimitStore } from './middleware/limits.js';
 import { startWorker } from './jobs/queue.js';
+import { markInstallation } from './services/installation.service.js';
 import { handlers, schedule } from './jobs/handlers.js';
 
 async function start() {
   await connectDatabase();
   await createIndexes();
   await ensurePlans();
+  await markInstallation(logger);
   const stopWorker = env.WORKER_INLINE ? startWorker(handlers, { schedule }) : async () => {};
   const server = createApp().listen(env.PORT, () => {
     logger.info(`UNDO API is listening on http://localhost:${env.PORT}`);
@@ -19,6 +21,7 @@ async function start() {
     // After listening, so it never delays start-up. A quick check: see warnAboutSecretKeys().
     warnAboutSecretKeys(logger, 'API');
     warnAboutRateLimitStore(logger);
+    if (env.TEST_INSTALLATION && env.isProduction) logger.warn('TEST_INSTALLATION is on: load tests and recovery drills accept this installation as a target. Turn it off for a real installation');
   });
   server.on('error', (err) => { logger.fatal({ err }, 'Could not start the HTTP server'); process.exit(1); });
 

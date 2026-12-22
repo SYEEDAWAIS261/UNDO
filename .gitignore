@@ -9,3 +9,9 @@ playwright-report/
 .DS_Store
 *.tgz
 verification-output.txt
+# Backups, drill and load-test reports: never in the repository.
+backups/
+drill-results/
+load-results/
+stack-reports/
+*.undo-backup

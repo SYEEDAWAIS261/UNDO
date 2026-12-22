@@ -32,6 +32,8 @@ const schema = z.object({
   LOG_LEVEL: z.string().default('info'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
   WORKER_INLINE: bool(true),
+  /** A test or staging installation: load tests accept only targets that say so. Changes nothing else. */
+  TEST_INSTALLATION: bool(false),
   ALLOW_PRIVATE_WEBHOOKS: bool(false),
   RATE_LIMIT_AUTH_PER_15_MIN: int(30),
   RATE_LIMIT_USER_PER_MIN: int(600),
@@ -44,6 +46,8 @@ const schema = z.object({
   RATE_LIMIT_STORE: z.enum(['mongo', 'memory']).default('mongo'),
   RATE_LIMIT_STORE_TIMEOUT_MS: int(1500),
   MAX_EVENT_BYTES: int(256 * 1024),
+  /** API requests one process works on at once. Past it, new ones are refused with 503 and Retry-After. */
+  MAX_INFLIGHT_REQUESTS: int(256),
   ARCHIVE_DIR: z.string().optional(),
 }).superRefine((e, ctx) => {
   const fail = (field, message) => ctx.addIssue({ code: 'custom', path: [field], message });

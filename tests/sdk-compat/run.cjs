@@ -2,13 +2,29 @@
 // SDK compatibility check for every Node version the SDK declares (engines: >=18).
 // The main test suites use vitest, which needs Node 22.12 or later, so this check uses only
 // Node itself: node:assert, node:http and the global fetch the SDK relies on.
-// Run: node tests/sdk-compat/run.cjs
+// It runs in an empty project where only the release package is installed, so it checks signatures
+// with its own copy of the documented protocol, not with the package's code.
+// Run: node tests/sdk-compat/run.cjs   (UNDO_SDK_PACKAGE names the package; default @undo/sdk)
 const assert = require('node:assert/strict');
 const crypto = require('node:crypto');
 const http = require('node:http');
 const { inspect } = require('node:util');
-const shared = require('@undo/shared');
-const sdk = require('@undo/sdk');
+
+const PACKAGE = process.env.UNDO_SDK_PACKAGE || '@undo/sdk';
+const sdk = require(PACKAGE);
+
+/** The signing protocol as documented (docs: Security), written out independently. */
+const shared = {
+  HEADERS: { key: 'x-undo-key', timestamp: 'x-undo-timestamp', nonce: 'x-undo-nonce', signature: 'x-undo-signature', delivery: 'x-undo-delivery' },
+  mac: (secret, parts) => `v1=${crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('hex')}`,
+  hash: (body) => crypto.createHash('sha256').update(body ?? '').digest('hex'),
+  verifyRequestSignature({ secret, method, path, timestamp, nonce, body, signature }) {
+    const expected = Buffer.from(shared.mac(secret, ['undo-request-v1', method.toUpperCase(), path, String(timestamp), nonce, shared.hash(body)]));
+    const given = Buffer.from(String(signature ?? ''));
+    return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+  },
+  signWebhook: ({ secret, deliveryId, timestamp, body }) => shared.mac(secret, ['undo-webhook-v1', deliveryId, String(timestamp), shared.hash(body)]),
+};
 
 const keys = { projectId: 'project_compat', publicKey: 'undo_pk_compat', secretKey: 'undo_sk_compat_secret_value' };
 const quiet = { debug() {}, info() {}, warn() {}, error() {} };
@@ -28,7 +44,7 @@ async function fakeApi(answer) {
         secret: keys.secretKey, method: req.method, path: req.url,
         timestamp: h(shared.HEADERS.timestamp), nonce: h(shared.HEADERS.nonce), body, signature: h(shared.HEADERS.signature),
       });
-      requests.push({ method: req.method, url: req.url, body: body && JSON.parse(body), key: h(shared.HEADERS.key), valid });
+      requests.push({ method: req.method, url: req.url, body: body && JSON.parse(body), key: h(shared.HEADERS.key), userAgent: h('user-agent'), valid });
       const [status, payload] = answer(requests.length, req);
       res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(payload));
     });
@@ -44,6 +60,23 @@ test('loads every export', () => {
   for (const name of ['Undo', 'UndoError', 'UndoConfigError', 'UndoValidationError', 'UndoApiError', 'UndoNetworkError', 'verifyWebhook', 'createMemoryLedger', 'createMongoLedger']) {
     assert.ok(sdk[name], name);
   }
+});
+
+test('loads with import as well, sharing the same objects', async () => {
+  const esm = await import(PACKAGE);
+  assert.equal(esm.Undo, sdk.Undo);
+  assert.equal(esm.default, sdk);
+  assert.deepEqual(Object.keys(esm).filter((k) => k !== 'default').sort(), Object.keys(sdk).sort());
+});
+
+test('states its version and sends it in the User-Agent', async () => {
+  assert.match(sdk.version, /^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/);
+  const api = await fakeApi(() => ok({ event: { id: 'evt_1' } }));
+  try {
+    const undo = new sdk.Undo({ ...keys, baseUrl: api.baseUrl, logger: quiet });
+    await undo.capture({ resource: 'product', resourceId: 1, operation: 'UPDATE', before: { price: 1 }, after: { price: 2 } });
+    assert.equal(api.requests[0].userAgent, `undo-sdk-node/${sdk.version} node/${process.versions.node}`);
+  } finally { await api.close(); }
 });
 
 test('rejects bad configuration', () => {

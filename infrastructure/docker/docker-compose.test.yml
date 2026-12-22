@@ -1,0 +1,24 @@
+# Test and load overlay for the production stack. Never use it for a real installation.
+#   docker compose -f infrastructure/docker/docker-compose.prod.yml -f infrastructure/docker/docker-compose.test.yml \
+#     --env-file .env.test up -d --build --wait
+# Used by the CI job "Production stack" and by load tests (see infrastructure/deployment/LOAD-TESTING.md).
+services:
+  mongo:
+    # Published on the local interface only, for the drill's and the load test's read-only checks.
+    ports:
+      - "127.0.0.1:${TEST_MONGO_PORT:-27019}:27017"
+  api:
+    # The benchmark's unit: one API instance with 2 CPUs.
+    cpus: ${API_CPUS:-2}
+    environment: &test-env
+      TEST_INSTALLATION: "true"
+      # http on localhost is accepted in production mode; real installations need https.
+      APP_URL: ${APP_URL:-http://localhost:8080}
+      # Room for load runs: per key and per address. Production keeps the defaults.
+      RATE_LIMIT_KEY_PER_MIN: ${RATE_LIMIT_KEY_PER_MIN:-120000}
+      RATE_LIMIT_USER_PER_MIN: ${RATE_LIMIT_USER_PER_MIN:-60000}
+      RATE_LIMIT_AUTH_PER_15_MIN: ${RATE_LIMIT_AUTH_PER_15_MIN:-1000}
+  worker:
+    environment: *test-env
+  ops:
+    environment: *test-env

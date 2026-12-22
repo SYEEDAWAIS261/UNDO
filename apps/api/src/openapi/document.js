@@ -61,7 +61,7 @@ export function buildOpenApi(routes, { serverUrl = '/api/v1' } = {}) {
     openapi: '3.1.0',
     info: {
       title: 'UNDO API', version: '1.0.0',
-      description: 'Change history and recovery for connected applications. Successful responses have the form `{ success: true, data, meta? }`. Errors have the form `{ success: false, error: { code, message, details?, requestId } }`.',
+      description: 'Change history and recovery for connected applications. Successful responses have the form `{ success: true, data, meta? }`. Errors have the form `{ success: false, error: { code, message, details?, requestId } }`. A `503 SERVER_BUSY` answer with `Retry-After` was refused before any work was done: send the same request again after that many seconds.',
     },
     servers: [{ url: serverUrl }],
     tags: [...new Set(routes.map((r) => r.tag))].map((name) => ({ name })),

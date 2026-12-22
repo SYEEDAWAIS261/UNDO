@@ -53,7 +53,8 @@ No paid service is needed. Without SMTP, emails are kept in the outbox and marke
 | `npm run test:e2e` | Browser tests with the API, web app and store on their own ports and databases |
 | `npm run build` | Production build of the web app in `apps/web/dist` |
 | `npm start` | Runs the API |
-| `npm run pack:sdk` | Packs the SDK into `dist/sdk` for installation elsewhere |
+| `npm run release:sdk -- --name @undo/sdk` | Builds and checks the SDK release: one package with no dependencies, in `dist/sdk-release`. Nothing is published |
+| `npm run pack:sdk` | Packs the three SDK workspace packages separately into `dist/sdk` (earlier format) |
 | `npm run verify` | Runs the whole lifecycle on the running development installation and compares it with MongoDB |
 | `npm run smoke -- https://your-address you@example.com` | Checks a running installation from outside. Needs `UNDO_PASSWORD` |
 | `npm run openapi` | Writes `apps/docs/api/openapi.json` |

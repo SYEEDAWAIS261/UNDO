@@ -58,3 +58,28 @@ export const PlatformSetting = define('PlatformSetting', {
   announcement: { type: String, default: '', maxlength: 300 },
   supportEmail: { type: String, default: '' },
 });
+
+/**
+ * One per running job worker (a separate worker process, or an API process that runs jobs inline).
+ * Written every HEARTBEAT_MS; a worker silent for longer than WORKER_STALE_MS is reported as down.
+ * Holds no customer data. Old entries of stopped workers expire after a day.
+ */
+export const WorkerHeartbeat = define('WorkerHeartbeat', {
+  _id: { type: String },
+  host: { type: String, required: true },
+  pid: { type: Number, required: true },
+  startedAt: { type: Date, required: true },
+  seenAt: { type: Date, required: true },
+  jobsRunning: { type: Number, default: 0 },
+}, { timestamps: false, versionKey: false, indexes: [[{ host: 1, seenAt: -1 }], [{ seenAt: 1 }, { expireAfterSeconds: 86400 }]] });
+
+/**
+ * What the installation's own processes say about it, written by the API and the worker at start-up.
+ * The recovery drill reads it from the database it is pointed at, so a TEST_INSTALLATION=true in the
+ * operator's shell cannot make a production database look like a test one.
+ */
+export const InstallationMark = define('InstallationMark', {
+  _id: { type: String, default: 'installation' },
+  testInstallation: { type: Boolean, required: true },
+  markedAt: { type: Date, required: true },
+}, { timestamps: false, versionKey: false });

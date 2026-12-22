@@ -5,7 +5,7 @@ import { reply } from '../utils/route.js';
 import { env } from '../config/env.js';
 import { hasTransactions } from '../config/database.js';
 import {
-  AuditLog, ContactMessage, EmailMessage, Event, Incident, Job, Organization, Plan, PlatformSetting, Project, RecoveryRequest, Subscription, UsageRecord, User,
+  AuditLog, ContactMessage, EmailMessage, Event, Incident, Job, Organization, Plan, PlatformSetting, Project, RecoveryRequest, Subscription, UsageRecord, User, WorkerHeartbeat,
 } from '../models/index.js';
 import { audit } from '../services/audit.service.js';
 import { connectionStatus } from '../services/connection.service.js';
@@ -14,6 +14,7 @@ import { revokeSessions } from '../services/session.service.js';
 import { assertPassword } from '../services/auth.service.js';
 import * as twoFactor from '../services/two-factor.service.js';
 import { authLimiter } from '../middleware/limits.js';
+import { WORKER_STALE_MS } from '../jobs/queue.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 
 /*
@@ -66,16 +67,21 @@ export const adminRoutes = [
       const started = performance.now();
       await mongoose.connection.db.admin().ping();
       const databaseLatencyMs = Math.round((performance.now() - started) * 10) / 10;
-      const [jobs, oldest, failedEmails] = await Promise.all([
+      const [jobs, oldest, failedEmails, workers] = await Promise.all([
         Job.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
         Job.findOne({ status: 'queued', runAt: { $lte: new Date() } }).sort({ runAt: 1 }).lean(),
         EmailMessage.countDocuments({ status: 'FAILED' }),
+        WorkerHeartbeat.find().sort({ seenAt: -1 }).limit(50).lean(),
       ]);
+      const seconds = (date) => Math.round((Date.now() - date.getTime()) / 1000);
       return {
         databaseLatencyMs, transactions: hasTransactions(), uptimeSeconds: Math.round(process.uptime()), nodeVersion: process.version,
         memoryMb: Math.round(process.memoryUsage().rss / 1048576), loadAverage: os.loadavg()[0],
         jobs: { queued: 0, running: 0, succeeded: 0, dead: 0, ...Object.fromEntries(jobs.map((j) => [j._id, j.count])) },
         oldestWaitingJobSeconds: oldest ? Math.round((Date.now() - oldest.runAt.getTime()) / 1000) : 0,
+        // Workers that reported in the last day. One silent for more than 90 seconds is down.
+        workers: workers.map((w) => ({ host: w.host, lastSeenSeconds: seconds(w.seenAt), jobsRunning: w.jobsRunning, up: Date.now() - w.seenAt.getTime() <= WORKER_STALE_MS })),
+        workerLastSeenSeconds: workers.length ? seconds(workers[0].seenAt) : null,
         email: { configured: env.emailConfigured, failed: failedEmails }, payments: 'not configured', environment: env.NODE_ENV,
       };
     },

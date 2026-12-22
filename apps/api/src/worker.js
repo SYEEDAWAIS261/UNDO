@@ -4,9 +4,11 @@ import { connectDatabase, createIndexes, disconnectDatabase } from './config/dat
 import { startWorker } from './jobs/queue.js';
 import { handlers, schedule } from './jobs/handlers.js';
 import { warnAboutSecretKeys } from './services/secret-rotation.service.js';
+import { markInstallation } from './services/installation.service.js';
 
 await connectDatabase();
 await createIndexes();
+await markInstallation(logger);
 const stopWorker = startWorker(handlers, { schedule });
 logger.info('UNDO worker is running');
 // Not awaited: the check never delays the worker. Same check as the API's, with this process's keys.

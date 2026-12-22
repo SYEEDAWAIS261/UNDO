@@ -1,6 +1,8 @@
 # Build from the repository root:
 #   docker build -f infrastructure/docker/api.Dockerfile -t undo-api .
-FROM node:22-slim
+# The base image can be pinned by digest with --build-arg NODE_IMAGE=node:22-slim@sha256:...
+ARG NODE_IMAGE=node:22-slim
+FROM ${NODE_IMAGE}
 ENV NODE_ENV=production
 WORKDIR /app
 

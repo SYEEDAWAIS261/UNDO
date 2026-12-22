@@ -12,6 +12,7 @@ import { apiLimiter, trustedProxyCheck } from './middleware/limits.js';
 import { errorHandler, notFoundHandler } from './middleware/errors.js';
 import { mountRoutes } from './utils/route.js';
 import { AppError } from './utils/errors.js';
+import { overloadGuard } from './middleware/overload.js';
 import { buildOpenApi } from './openapi/document.js';
 import { routes } from './routes/index.js';
 
@@ -41,7 +42,8 @@ export function createApp() {
     },
   }));
 
-  app.get('/health/live', (_req, res) => res.json({ status: 'ok' }));
+  // testInstallation appears only when it is true, so a production installation reveals nothing new.
+  app.get('/health/live', (_req, res) => res.json({ status: 'ok', ...(env.TEST_INSTALLATION ? { testInstallation: true } : {}) }));
   app.get('/health/ready', (_req, res) => {
     const ready = isDatabaseReady();
     res.status(ready ? 200 : 503).json({ status: ready ? 'ok' : 'unavailable', database: ready });
@@ -60,6 +62,7 @@ export function createApp() {
 
   const api = express.Router();
   api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
+  api.use(overloadGuard(env.MAX_INFLIGHT_REQUESTS));
   api.use(apiLimiter);
   api.use((_req, _res, next) => {
     if (!isDatabaseReady()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'The service is temporarily unavailable. Try again shortly');
