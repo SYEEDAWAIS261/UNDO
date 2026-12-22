@@ -194,8 +194,8 @@
         "tags": [
           "Account"
         ],
-        "summary": "Finish signing in with a code from the authenticator app",
-        "description": "A challenge allows 5 codes and ends after 5 minutes. Each code works once.",
+        "summary": "Finish signing in with an authenticator code or a recovery code",
+        "description": "Send `code` or `recoveryCode`, not both. A challenge allows 5 tries and ends after 5 minutes. Each code works once. With a recovery code the answer also has `recoveryCodesLeft`.",
         "operationId": "post_auth_login_two_factor",
         "security": [],
         "parameters": [],
@@ -214,11 +214,14 @@
                   "code": {
                     "type": "string",
                     "maxLength": 20
+                  },
+                  "recoveryCode": {
+                    "type": "string",
+                    "maxLength": 40
                   }
                 },
                 "required": [
-                  "challenge",
-                  "code"
+                  "challenge"
                 ]
               }
             }
@@ -684,7 +687,7 @@
           "Account"
         ],
         "summary": "Change your password",
-        "description": "Signs out every other session.",
+        "description": "Signs out every other session. With two-factor authentication on, also send `code` or `recoveryCode`.",
         "operationId": "post_me_password",
         "security": [
           {
@@ -706,6 +709,14 @@
                   "newPassword": {
                     "type": "string",
                     "minLength": 10
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "recoveryCode": {
+                    "type": "string",
+                    "maxLength": 40
                   }
                 },
                 "required": [
@@ -746,6 +757,7 @@
           "Account"
         ],
         "summary": "Whether two-factor authentication is on",
+        "description": "Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt }`. The recovery codes themselves are never returned here.",
         "operationId": "get_me_two_factor",
         "security": [
           {
@@ -841,7 +853,7 @@
           "Account"
         ],
         "summary": "Turn on two-factor authentication with a first code",
-        "description": "Signs out every other session.",
+        "description": "Signs out every other session. The answer has 10 one-time recovery codes; they are shown only in this answer.",
         "operationId": "post_me_two_factor_confirm",
         "security": [
           {
@@ -863,6 +875,135 @@
                 },
                 "required": [
                   "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/recovery-codes": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Replace your recovery codes",
+        "description": "Needs your password and a code from the authenticator app (not a recovery code). The previous codes stop working at once. The new ones are shown only in this answer.",
+        "operationId": "post_me_two_factor_recovery_codes",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "password",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/disable": {
+      "post": {
+        "tags": [
+          "Account"
+        ],
+        "summary": "Turn off two-factor authentication",
+        "description": "Needs your password and a code from the authenticator app or a recovery code. Signs out every other session.",
+        "operationId": "post_me_two_factor_disable",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "recoveryCode": {
+                    "type": "string",
+                    "maxLength": 40
+                  }
+                },
+                "required": [
+                  "password"
                 ]
               }
             }
@@ -982,7 +1123,7 @@
           "Account"
         ],
         "summary": "Delete your account",
-        "description": "Also deletes every project in organizations you own.",
+        "description": "Also deletes every project in organizations you own. With two-factor authentication on, also send `code` or `recoveryCode`.",
         "operationId": "post_me_delete",
         "security": [
           {
@@ -1004,6 +1145,14 @@
                   "confirm": {
                     "type": "string",
                     "maxLength": 254
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  },
+                  "recoveryCode": {
+                    "type": "string",
+                    "maxLength": 40
                   }
                 },
                 "required": [
@@ -6380,7 +6529,7 @@
           "Platform administration"
         ],
         "summary": "Users",
-        "description": "Platform administrators only.",
+        "description": "Each user has `twoFactorEnabled`: whether their account is marked as using two-factor authentication.\n\nPlatform administrators only.",
         "operationId": "get_admin_users",
         "security": [
           {
@@ -6490,6 +6639,78 @@
                     ]
                   }
                 }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/admin/users/{id}/two-factor/reset": {
+      "post": {
+        "tags": [
+          "Platform administration"
+        ],
+        "summary": "Reset the two-factor authentication of a user",
+        "description": "For someone who lost both their authenticator app and their recovery codes. Needs your password, and your own authenticator code when you use two-factor authentication. Every session of the user ends, and the user is told by email. Recovery codes are not accepted for this. Your own two-factor authentication cannot be reset here (`400 OWN_ACCOUNT`): use `npm run admin:reset-2fa` on the server. Answers `{ id, twoFactorEnabled: false, sessionsEnded, repaired }`; `409 TWO_FACTOR_NOT_ENABLED` when it is already off, `400 TWO_FACTOR_CODE_REQUIRED` when your code is missing.\n\nPlatform administrators only.",
+        "operationId": "post_admin_users_id_two_factor_reset",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "maxLength": 64
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
+                  "code": {
+                    "type": "string",
+                    "maxLength": 20
+                  }
+                },
+                "required": [
+                  "password"
+                ]
               }
             }
           }

@@ -26,6 +26,7 @@ const MAP = {
   connection: { connected: g(CheckCircle, 'Connected'), waiting: n(RadioButtonUnchecked, 'Not connected yet'), idle: w(Schedule, 'No recent contact') },
   credential: { active: g(CheckCircle, 'Active'), expired: n(Schedule, 'Expired'), revoked: n(Block, 'Revoked') },
   account: { active: g(CheckCircle, 'Active'), suspended: b(Block, 'Suspended') },
+  twoFactor: { on: g(CheckCircle, 'On'), off: w(Warning, 'Off') },
   job: { queued: n(Schedule, 'Waiting'), running: i(Sync, 'Running'), succeeded: g(CheckCircle, 'Done'), dead: b(ErrorIcon, 'Failed') },
 };
 

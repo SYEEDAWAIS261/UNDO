@@ -65,6 +65,9 @@ async function call(method, path, payload) {
 - Secret keys are encrypted with AES-256-GCM and shown once. They are not hashed, because checking an HMAC needs the original.
 - Passwords are hashed with bcrypt. Sessions use short access tokens and rotating refresh tokens in an HttpOnly cookie.
 - Two-factor secrets are encrypted like API keys and shown only while you set them up. Each code is accepted once, and the number of tries is limited per sign-in and per person.
+- Recovery codes have 80 random bits each. Only a SHA-256 hash of each code, bound to its account, is stored, so they do not depend on the encryption key. A code is removed in the same step that accepts it, so it works exactly once, even when two attempts arrive together. Recovery codes count toward the same limit of tries as authenticator codes.
+- Creating new recovery codes needs the authenticator app; a recovery code is not enough.
+- A platform administrator can reset another person's two-factor authentication after confirming with their own password, and their own authenticator code if they use it (never a recovery code). They cannot reset their own; that needs access to the server. Every reset appears in the **Security log** under administrator activity, and the person is told by email. Administrators without two-factor authentication see a warning on every administration page.
 - Data of other customers is reported as not found.
 - Webhooks cannot be sent to private networks.
 - Platform administrators see names, counts and system state. They cannot open your history, and their requests are logged.

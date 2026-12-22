@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Button } from 'react-bootstrap';
+import { Button, Modal } from 'react-bootstrap';
+import { z } from 'zod';
 import { api } from '../../services/api.js';
 import { useAct, useGet } from '../../hooks/useApi.js';
 import { useAuth } from '../../contexts/AuthContext.jsx';
@@ -9,6 +10,67 @@ import { BarList, DailyChart } from '../../components/Charts.jsx';
 import { DataTable, FilterSelect, Pager, Time, useFilters } from '../../components/Lists.jsx';
 import { DemoChip, Status } from '../../components/Status.jsx';
 import { formatBytes, formatDate, formatNumber, plural, sentence } from '../../utils/format.js';
+import { Field, FormError, useZodForm } from '../../components/Forms.jsx';
+import { useToast } from '../../contexts/ToastContext.jsx';
+
+/** Clear wording for what the reset endpoint can answer. Anything else shows the server's message. */
+const RESET_MESSAGES = {
+  FORBIDDEN: 'You no longer have administrator access. Reload the page.',
+  OWN_ACCOUNT: 'You cannot reset your own two-factor authentication here. Use the command line on the server.',
+  TWO_FACTOR_NOT_ENABLED: 'Two-factor authentication is already off for this user.',
+  NOT_FOUND: 'This user no longer exists.',
+  // The code field was hidden because this page loaded before two-factor authentication was turned on.
+  CODE_NOW_NEEDED: 'Your account now uses two-factor authentication, so this also needs your authentication code. Reload the page and try again.',
+};
+
+/**
+ * Resets someone's two-factor authentication. The administrator confirms with their password, and with
+ * their own authenticator code when they use two-factor authentication. A recovery code is never asked for.
+ */
+function ResetTwoFactorDialog({ target, needsCode, onClose, onDone }) {
+  const toast = useToast();
+  const schema = z.object({
+    password: z.string().min(1, 'Enter your password'),
+    code: needsCode ? z.string().trim().regex(/^\d{3} ?\d{3}$/, 'Enter the 6-digit code from your authenticator app') : z.string().optional(),
+  });
+  const form = useZodForm(schema, { password: '', code: '' });
+  const reset = async ({ password, code }) => {
+    try {
+      const { data } = await api.post(`/admin/users/${target.id}/two-factor/reset`, { password, ...(needsCode ? { code: code.replace(/\s/g, '') } : {}) });
+      toast.success(`Two-factor authentication was reset for ${target.name}. ${plural(data.sessionsEnded, 'session')} ended`);
+      onDone();
+    } catch (error) {
+      if (error.code === 'WRONG_PASSWORD') { form.setError('password', { message: error.message }); return; }
+      if (error.code === 'TWO_FACTOR_CODE_REQUIRED' && !needsCode) { form.setError('root', { message: RESET_MESSAGES.CODE_NOW_NEEDED }); return; }
+      if (['INVALID_CODE', 'TWO_FACTOR_CODE_REQUIRED'].includes(error.code)) { form.setValue('code', ''); form.setError('code', { message: error.message }); return; }
+      // Someone else reset it meanwhile: say so, and show the list as it is now.
+      if (error.code === 'TWO_FACTOR_NOT_ENABLED') { toast.error(RESET_MESSAGES.TWO_FACTOR_NOT_ENABLED); onDone(); return; }
+      throw Object.assign(new Error(RESET_MESSAGES[error.code] || error.message), { details: error.details });
+    }
+  };
+  const close = () => { if (!form.busy) { form.reset(); onClose(); } };
+  return (
+    <Modal show onHide={close} backdrop={form.busy ? 'static' : true} keyboard={!form.busy} centered aria-labelledby="reset-2fa-title">
+      <form noValidate onSubmit={form.submit(reset)}>
+        <Modal.Header closeButton={!form.busy}><Modal.Title id="reset-2fa-title" as="h2">Reset two-factor authentication</Modal.Title></Modal.Header>
+        <Modal.Body>
+          <div className="form-stack">
+            <div><strong style={{ fontWeight: 600 }}>{target.name}</strong><span className="sub">{target.email}</span></div>
+            <p className="mb-0">This removes their authenticator app and all their recovery codes, and signs them out everywhere. They can then sign in with their password alone, and should turn two-factor authentication on again. They are told by email.</p>
+            <p className="mb-0">Only do this when you are sure who asked for it.</p>
+            <FormError form={form} />
+            <Field form={form} name="password" label="Your password" type="password" autoComplete="current-password" autoFocus />
+            {needsCode && <Field form={form} name="code" label="Your authentication code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} hint="From your own authenticator app. Recovery codes cannot be used here." />}
+          </div>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button variant="outline" onClick={close} disabled={form.busy}>Keep as is</Button>
+          <Button type="submit" variant="danger" disabled={form.busy}>{form.busy ? 'Resetting…' : 'Reset two-factor authentication'}</Button>
+        </Modal.Footer>
+      </form>
+    </Modal>
+  );
+}
 
 export function AdminOverview() {
   const overview = useGet('/admin/overview');
@@ -51,16 +113,19 @@ export function AdminUsers() {
   const query = useGet('/admin/users', { q: f.q, page: f.page }, { keep: true });
   const [pending, setPending] = useState(null);
   const update = useAct(() => api.patch(`/admin/users/${pending.user.id}`, pending.body), { success: 'The user was updated', onSuccess: () => setPending(null) });
+  const [resetting, setResetting] = useState(null);
   return (
     <>
       <PageHead title="Users" /><SearchBox f={f} set={set} label="Name or email" />
       <div className="panel"><QueryView query={query} empty={<Empty title="No users found" />}>{(rows, meta) => <><DataTable caption="Users" rows={rows} columns={[
         { label: 'User', render: (u) => <><strong style={{ fontWeight: 600 }}>{u.name}</strong> <DemoChip show={u.isDemo} /><span className="sub">{u.email}{u.emailVerified ? '' : ' (not confirmed)'}</span></> },
         { label: 'Role', render: (u) => (u.platformRole === 'admin' ? 'Platform administrator' : 'User') }, { label: 'Status', render: (u) => <Status type="account" value={u.status} /> },
+        { label: 'Two-factor', render: (u) => <Status type="twoFactor" value={u.twoFactorEnabled ? 'on' : 'off'} /> },
         { label: 'Last sign-in', render: (u) => <Time value={u.lastLoginAt} /> }, { label: 'Joined', render: (u) => formatDate(u.createdAt) },
-        { label: 'Actions', hideLabel: true, right: true, render: (u) => u.id !== me.id && <span className="row-flex justify-content-end"><Button size="sm" variant="outline" onClick={() => setPending({ user: u, body: { platformRole: u.platformRole === 'admin' ? 'user' : 'admin' }, title: u.platformRole === 'admin' ? 'Remove administrator role' : 'Make administrator' })}>{u.platformRole === 'admin' ? 'Remove admin' : 'Make admin'}</Button><Button size="sm" variant={u.status === 'active' ? 'outline-danger' : 'outline'} onClick={() => setPending({ user: u, body: { status: u.status === 'active' ? 'suspended' : 'active' }, title: u.status === 'active' ? 'Suspend user' : 'Reactivate user' })}>{u.status === 'active' ? 'Suspend' : 'Reactivate'}</Button></span> },
+        { label: 'Actions', hideLabel: true, right: true, render: (u) => u.id !== me.id && <span className="row-flex justify-content-end"><Button size="sm" variant="outline" onClick={() => setPending({ user: u, body: { platformRole: u.platformRole === 'admin' ? 'user' : 'admin' }, title: u.platformRole === 'admin' ? 'Remove administrator role' : 'Make administrator' })}>{u.platformRole === 'admin' ? 'Remove admin' : 'Make admin'}</Button><Button size="sm" variant={u.status === 'active' ? 'outline-danger' : 'outline'} onClick={() => setPending({ user: u, body: { status: u.status === 'active' ? 'suspended' : 'active' }, title: u.status === 'active' ? 'Suspend user' : 'Reactivate user' })}>{u.status === 'active' ? 'Suspend' : 'Reactivate'}</Button>{u.twoFactorEnabled && <Button size="sm" variant="outline-danger" onClick={() => setResetting(u)}>Reset two-factor</Button>}</span> },
       ]} /><Pager meta={meta} onPage={(page) => set({ page })} /></>}</QueryView></div>
       <ConfirmDialog show={Boolean(pending)} title={pending?.title} confirmLabel={pending?.title} tone={pending?.body.status === 'suspended' ? 'danger' : 'primary'} busy={update.isPending} onClose={() => setPending(null)} onConfirm={() => update.mutate()}>{pending?.user.name} ({pending?.user.email}){pending?.body.status === 'suspended' && ' is signed out and cannot sign in until reactivated. Their connected applications keep working.'}</ConfirmDialog>
+      {resetting && <ResetTwoFactorDialog target={resetting} needsCode={Boolean(me.twoFactorEnabled)} onClose={() => setResetting(null)} onDone={() => { setResetting(null); query.refetch(); }} />}
     </>
   );
 }

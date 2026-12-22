@@ -32,6 +32,12 @@ test('two-factor authentication is turned on and then asked for at sign-in', asy
   await page.getByLabel('Authentication code').fill(codeAt(key, step));
   await page.getByRole('button', { name: 'Turn on' }).click();
   await toast(page, 'Two-factor authentication is on');
+  // Since C2 the recovery codes are shown once, and must be confirmed as saved.
+  const dialog = page.getByRole('dialog', { name: 'Save your recovery codes' });
+  await expect(dialog.getByTestId('recovery-codes').locator('li')).toHaveCount(10);
+  await dialog.getByLabel('I have saved these codes').check();
+  await dialog.getByRole('button', { name: 'Done' }).click();
+  await expect(dialog).toHaveCount(0);
   await expect(page.getByText(/^On since/)).toBeVisible();
   await expect(page.getByTestId('two-factor-key')).toHaveCount(0); // the key is not shown again
   const stored = await withDatabase((db) => db.collection('twofactors').findOne({}, { sort: { _id: -1 } }));

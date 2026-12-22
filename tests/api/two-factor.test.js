@@ -92,7 +92,7 @@ describe('setup', () => {
     expect(stored.enabledAt).toBeUndefined();
 
     const status = await account.get('/me/two-factor').expect(200);
-    expect(status.body.data).toEqual({ enabled: false, enabledAt: null });
+    expect(status.body.data).toEqual({ enabled: false, enabledAt: null, recoveryCodesLeft: 0, recoveryCodesGeneratedAt: null });
     expect((await account.get('/me').expect(200)).body.data.twoFactorEnabled).toBe(false);
     const audits = await AuditLog.find({ 'actor.user': account.user._id }).lean();
     expect(audits.map((a) => a.action)).toContain('user.2fa_setup_started');
@@ -229,7 +229,7 @@ describe('signing in with a code', () => {
     const step = stepAt() + 1;
     const stale = await TwoFactor.findOne({ user: account.user._id }).select('+secretEncrypted').lean();
     await TwoFactor.updateOne({ _id: stale._id }, { lastUsedStep: step + 1 }); // the other request
-    vi.spyOn(TwoFactor, 'findOne').mockReturnValueOnce({ select: () => ({ lean: async () => stale }) });
+    vi.spyOn(TwoFactor, 'findOne').mockReturnValueOnce({ select: () => ({ session: () => ({ lean: async () => stale }) }) });
     clockAt(stepStart(step));
     expect(await useCode(account.user._id, codeAt(account.secret, step))).toBe(false);
     expect((await TwoFactor.findById(stale._id).lean()).lastUsedStep).toBe(step + 1);
@@ -317,7 +317,8 @@ describe('signing in with a code', () => {
     clockAt(stepStart(stepAt() + 2));
     const challenge = (await login(account.email)).body.data.challenge;
     const session = (await withCode(challenge, codeAt(account.secret, stepAt())).expect(200)).body.data.accessToken;
-    await api.http.post('/api/v1/me/delete').set('Authorization', `Bearer ${session}`).send({ password: PASSWORD, confirm: account.email }).expect(200);
+    // Since C2, deleting an account with two-factor on also needs a code (a newer one than the sign-in's).
+    await api.http.post('/api/v1/me/delete').set('Authorization', `Bearer ${session}`).send({ password: PASSWORD, confirm: account.email, code: codeAt(account.secret, stepAt() + 1) }).expect(200);
     expect(await TwoFactor.countDocuments({ user: account.user._id })).toBe(0);
     expect((await User.findById(account.user._id).lean()).twoFactorEnabledAt).toBeUndefined();
   });

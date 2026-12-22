@@ -38,6 +38,10 @@ The live value was not the one UNDO expected, so nothing was written. Open a new
 
 It probably did not go through the SDK. Look for direct database writes, scripts and scheduled jobs. With the outbox, check `await outbox.stats()` for waiting or rejected items. Waiting items are sent by themselves once the cause in their `lastError` is gone.
 
+## Two-factor codes are refused
+
+Check that the time on your phone is set automatically: codes depend on the clock. Each code works once, so wait for the next one after a refused try. Without your phone, choose **Use a recovery code instead** on the code step. If you have neither, ask the administrator of your installation to reset your two-factor authentication (see **Account creation**).
+
 ## Webhook test fails with "not signed correctly"
 
 The webhook secret differs, or your route parsed the body before the SDK saw it. Put the route above `express.json()` and use `express.raw({ type: 'application/json' })`.

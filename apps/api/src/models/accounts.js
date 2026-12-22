@@ -38,7 +38,7 @@ export const Session = define('Session', {
   expiresAt: { type: Date, required: true },
   revokedAt: Date,
   /** How the person proved who they are when this session started. Missing on older sessions: password. */
-  signedInWith: { type: String, enum: ['password', 'password+totp'], default: 'password' },
+  signedInWith: { type: String, enum: ['password', 'password+totp', 'password+recovery-code'], default: 'password' },
 }, { indexes: [[{ user: 1, revokedAt: 1 }], [{ expiresAt: 1 }, { expireAfterSeconds: 0 }]] });
 
 /** Single-use links sent by email, and the second step of a sign-in with two-factor authentication. */
@@ -66,6 +66,13 @@ export const TwoFactor = define('TwoFactor', {
   pendingExpiresAt: Date,
   /** The newest time step a code was accepted for. Codes of this step or older are refused. */
   lastUsedStep: { type: Number, default: -1 },
+  /**
+   * One-time recovery codes, as SHA-256 hashes bound to the user (utils/recovery-codes.js). Not
+   * encrypted, so they are outside key rotation and never depend on the encryption key. A used code
+   * is removed with an atomic $pull.
+   */
+  recoveryCodeHashes: { type: [String], select: false, default: undefined },
+  recoveryCodesGeneratedAt: Date,
 }, { indexes: [[{ pendingExpiresAt: 1 }, { expireAfterSeconds: 0, partialFilterExpression: { enabledAt: null } }]] });
 
 /** The billing tenant. Every project belongs to exactly one organization. */

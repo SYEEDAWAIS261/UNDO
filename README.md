@@ -58,6 +58,7 @@ No paid service is needed. Without SMTP, emails are kept in the outbox and marke
 | `npm run smoke -- https://your-address you@example.com` | Checks a running installation from outside. Needs `UNDO_PASSWORD` |
 | `npm run openapi` | Writes `apps/docs/api/openapi.json` |
 | `npm run admin:create -- you@example.com` | Makes an account a platform administrator |
+| `npm run admin:reset-2fa -- person@example.com [--yes]` | Turns off two-factor authentication for someone who lost their app and recovery codes ([details](infrastructure/deployment/DEPLOYMENT.md)) |
 
 The e2e tests need a browser: run `npx playwright install chromium`, or set `CHROME_PATH` to an installed Chrome.
 

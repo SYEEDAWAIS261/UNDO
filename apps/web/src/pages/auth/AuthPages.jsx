@@ -10,6 +10,8 @@ import { Logo, TrackGraphic } from '../../components/Brand.jsx';
 import { Loading, Note, QueryView } from '../../components/Feedback.jsx';
 import { Check, Field, FormError, PASSWORD_HINT, rules, useZodForm } from '../../components/Forms.jsx';
 import { formatDate } from '../../utils/format.js';
+import { useToast } from '../../contexts/ToastContext.jsx';
+import { SecondFactorFields, checkFactor, factorBody, factorDefaults, factorFields } from '../../components/TwoFactor.jsx';
 
 function AuthFrame({ title, text, children, alt }) {
   useTitle(title);
@@ -57,17 +59,24 @@ export function Login() {
   );
 }
 
-/** The second step of signing in: a code from the authenticator app. */
+/** The second step of signing in: a code from the authenticator app, or a recovery code. */
 function LoginCode({ challenge, onRestart }) {
   const { loginWithCode } = useAuth();
-  const form = useZodForm(z.object({ code: z.string().trim().regex(/^\d{3} ?\d{3}$/, 'Enter the 6-digit code from your app') }), { code: '' });
-  const send = async ({ code }) => {
+  const toast = useToast();
+  const form = useZodForm(z.object(factorFields).superRefine(checkFactor), factorDefaults);
+  const recovery = form.watch('method') === 'recovery';
+  const send = async (values) => {
     try {
-      await loginWithCode({ challenge, code: code.replace(/\s/g, '') });
+      const { recoveryCodesLeft } = await loginWithCode({ challenge, ...factorBody(values) });
+      if (recoveryCodesLeft !== undefined && recoveryCodesLeft !== null) {
+        toast.success(recoveryCodesLeft === 0
+          ? 'You signed in with your last recovery code. Create new codes under Account security now'
+          : `You signed in with a recovery code. ${recoveryCodesLeft} left: create new codes under Account security when you have your app`);
+      }
     } catch (error) {
       // The challenge is used up or expired: back to the password, with the reason.
       if (error.code === 'CHALLENGE_ENDED') { onRestart(error.message); return; }
-      form.reset({ code: '' }, { keepErrors: false });
+      form.reset({ ...factorDefaults, method: values.method }, { keepErrors: false });
       const left = error.details?.attemptsLeft;
       if (error.code === 'INVALID_CODE' && Number.isInteger(left)) {
         form.setError('root', { message: `${error.message}. ${left} ${left === 1 ? 'try' : 'tries'} left.` });
@@ -77,10 +86,10 @@ function LoginCode({ challenge, onRestart }) {
     }
   };
   return (
-    <AuthFrame title="Enter your code" text="Open your authenticator app and enter the 6-digit code for UNDO." alt={<button type="button" className="btn btn-link p-0 align-baseline" onClick={() => onRestart()}>Use a different account</button>}>
+    <AuthFrame title="Enter your code" text={recovery ? 'Enter one of the recovery codes you saved. Each code works once.' : 'Open your authenticator app and enter the 6-digit code for UNDO.'} alt={<button type="button" className="btn btn-link p-0 align-baseline" onClick={() => onRestart()}>Use a different account</button>}>
       <form className="form-stack" noValidate onSubmit={form.submit(send)}>
         <FormError form={form} />
-        <Field form={form} name="code" label="Authentication code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} autoFocus />
+        <SecondFactorFields form={form} autoFocus />
         <Button type="submit" disabled={form.busy}>{form.busy ? 'Checking…' : 'Sign in'}</Button>
       </form>
     </AuthFrame>

@@ -11,6 +11,9 @@ import { audit } from '../services/audit.service.js';
 import { connectionStatus } from '../services/connection.service.js';
 import { listPlans, serializePlan } from '../services/plan.service.js';
 import { revokeSessions } from '../services/session.service.js';
+import { assertPassword } from '../services/auth.service.js';
+import * as twoFactor from '../services/two-factor.service.js';
+import { authLimiter } from '../middleware/limits.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 
 /*
@@ -79,11 +82,12 @@ export const adminRoutes = [
   },
   {
     method: 'get', path: '/admin/users', summary: 'Users', query: search,
+    description: 'Each user has `twoFactorEnabled`: whether their account is marked as using two-factor authentication.',
     handler: async ({ query }) => {
       const match = query.q && new RegExp(escapeRegex(query.q), 'i');
       const filter = { status: { $ne: 'deleted' }, ...(match ? { $or: [{ name: match }, { email: match }] } : {}) };
       const [rows, total] = await Promise.all([page(User.find(filter).sort({ createdAt: -1 }), query).lean(), User.countDocuments(filter)]);
-      return reply(rows.map((u) => ({ id: u.publicId, name: u.name, email: u.email, status: u.status, platformRole: u.platformRole, emailVerified: Boolean(u.emailVerifiedAt), lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt, isDemo: u.isDemo })), { ...query, total });
+      return reply(rows.map((u) => ({ id: u.publicId, name: u.name, email: u.email, status: u.status, platformRole: u.platformRole, emailVerified: Boolean(u.emailVerifiedAt), twoFactorEnabled: Boolean(u.twoFactorEnabledAt), lastLoginAt: u.lastLoginAt || null, createdAt: u.createdAt, isDemo: u.isDemo })), { ...query, total });
     },
   },
   {
@@ -95,6 +99,26 @@ export const adminRoutes = [
       if (!user) throw notFound('User');
       if (body.status === 'suspended') await revokeSessions(user._id);
       return { id: user.publicId, status: user.status, platformRole: user.platformRole };
+    },
+  },
+  {
+    method: 'post', path: '/admin/users/:id/two-factor/reset', summary: 'Reset the two-factor authentication of a user', params: v.idParam, limiter: authLimiter,
+    description: 'For someone who lost both their authenticator app and their recovery codes. Needs your password, and your own authenticator code when you use two-factor authentication. Every session of the user ends, and the user is told by email. Recovery codes are not accepted for this. Your own two-factor authentication cannot be reset here (`400 OWN_ACCOUNT`): use `npm run admin:reset-2fa` on the server. Answers `{ id, twoFactorEnabled: false, sessionsEnded, repaired }`; `409 TWO_FACTOR_NOT_ENABLED` when it is already off, `400 TWO_FACTOR_CODE_REQUIRED` when your code is missing.',
+    body: z.object({ password: z.string().min(1, 'is required').max(200), code: z.string().max(20).optional() }),
+    handler: async ({ auth, params, body, req }) => {
+      if (params.id === auth.user.publicId) throw badRequest('OWN_ACCOUNT', 'You cannot reset your own two-factor authentication here. Use the command line on the server');
+      const target = await User.findOne({ publicId: params.id, status: { $ne: 'deleted' } });
+      if (!target) throw notFound('User');
+      // Refused before anything is checked or used up, when there is nothing to reset.
+      if ((await twoFactor.resetPreview(target)).state === 'off') throw conflict('TWO_FACTOR_NOT_ENABLED', 'Two-factor authentication is not on for this user');
+      // The administrator proves who they are: password, and their own authenticator code if they use it.
+      await assertPassword(auth.user._id, body.password);
+      if (await twoFactor.requireState(auth.user)) {
+        if (!body.code) throw badRequest('TWO_FACTOR_CODE_REQUIRED', 'Enter the code from your authenticator app');
+        await twoFactor.verifySecondFactor(auth.user, { code: body.code }, { allowRecoveryCode: false });
+      }
+      const result = await twoFactor.resetTwoFactor({ target, actor: { user: auth.user._id, label: auth.user.email }, req });
+      return { id: target.publicId, twoFactorEnabled: false, sessionsEnded: result.sessionsEnded, repaired: result.repaired };
     },
   },
   {

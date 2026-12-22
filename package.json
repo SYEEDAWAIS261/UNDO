@@ -19,6 +19,7 @@
     "db:down": "docker compose down",
     "seed": "npm run seed -w @undo/api",
     "admin:create": "npm run admin:create -w @undo/api --",
+    "admin:reset-2fa": "npm run admin:reset-2fa -w @undo/api --",
     "predev": "node scripts/setup-env.js",
     "dev": "concurrently -k -n api,web,store -c blue,cyan,gray \"npm run dev -w @undo/api\" \"npm run dev -w @undo/web\" \"npm run dev -w @undo/demo-store\"",
     "dev:api": "npm run dev -w @undo/api",

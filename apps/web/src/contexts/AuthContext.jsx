@@ -33,9 +33,10 @@ export function AuthProvider({ children }) {
       if (data.twoFactorRequired) return data;
       return signedIn(data);
     },
-    async loginWithCode({ challenge, code }) {
-      const { data } = await api.post('/auth/login/two-factor', { challenge, code });
-      return signedIn(data);
+    /** `factor` is { code } or { recoveryCode }. Resolves to the user and, after a recovery code, how many are left. */
+    async loginWithCode({ challenge, ...factor }) {
+      const { data } = await api.post('/auth/login/two-factor', { challenge, ...factor });
+      return { user: signedIn(data), recoveryCodesLeft: data.recoveryCodesLeft };
     },
     async logout() { await api.post('/auth/logout').catch(() => {}); clear(); },
     async reload() { setUser((await api.get('/me')).data); },

@@ -9,6 +9,10 @@ import { conflict } from '../utils/errors.js';
 
 const { z } = v;
 const token = z.object({ token: z.string().min(20).max(200) });
+/** The second factor of a signed-in person: an authenticator code or a recovery code, not both. */
+const secondFactor = { code: z.string().max(20).optional(), recoveryCode: z.string().max(40).optional() };
+const notBoth = (b) => !(b.code && b.recoveryCode);
+const notBothMessage = { path: ['recoveryCode'], message: 'Send either a code or a recovery code, not both' };
 const tag = 'Account';
 
 export const authRoutes = [
@@ -27,9 +31,10 @@ export const authRoutes = [
     handler: ({ body, req, res }) => auth.login(body, { req, res }),
   },
   {
-    method: 'post', path: '/auth/login/two-factor', auth: 'public', tag, limiter: authLimiter, summary: 'Finish signing in with a code from the authenticator app',
-    description: `A challenge allows ${twoFactor.CHALLENGE_ATTEMPTS} codes and ends after ${twoFactor.CHALLENGE_MINUTES} minutes. Each code works once.`,
-    body: z.object({ challenge: z.string().min(20).max(200), code: z.string().max(20) }),
+    method: 'post', path: '/auth/login/two-factor', auth: 'public', tag, limiter: authLimiter, summary: 'Finish signing in with an authenticator code or a recovery code',
+    description: `Send \`code\` or \`recoveryCode\`, not both. A challenge allows ${twoFactor.CHALLENGE_ATTEMPTS} tries and ends after ${twoFactor.CHALLENGE_MINUTES} minutes. Each code works once. With a recovery code the answer also has \`recoveryCodesLeft\`.`,
+    body: z.object({ challenge: z.string().min(20).max(200), ...secondFactor })
+      .refine((b) => Boolean(b.code) !== Boolean(b.recoveryCode), { path: ['code'], message: 'Send either a code or a recovery code' }),
     handler: ({ body, req, res }) => auth.loginWithCode(body, { req, res }),
   },
   {
@@ -94,12 +99,13 @@ export const authRoutes = [
   },
   {
     method: 'post', path: '/me/password', auth: 'user', tag, limiter: authLimiter, summary: 'Change your password',
-    description: 'Signs out every other session.',
-    body: z.object({ currentPassword: z.string().max(200), newPassword: v.password }),
+    description: 'Signs out every other session. With two-factor authentication on, also send `code` or `recoveryCode`.',
+    body: z.object({ currentPassword: z.string().max(200), newPassword: v.password, ...secondFactor }).refine(notBoth, notBothMessage),
     handler: async ({ auth: who, body, req }) => { await auth.changePassword(who, body, req); },
   },
   {
     method: 'get', path: '/me/two-factor', auth: 'user', tag, summary: 'Whether two-factor authentication is on',
+    description: 'Answers `{ enabled, enabledAt, recoveryCodesLeft, recoveryCodesGeneratedAt }`. The recovery codes themselves are never returned here.',
     handler: ({ auth: who }) => twoFactor.twoFactorStatus(who.user._id),
   },
   {
@@ -114,11 +120,29 @@ export const authRoutes = [
   },
   {
     method: 'post', path: '/me/two-factor/confirm', auth: 'user', tag, limiter: authLimiter, summary: 'Turn on two-factor authentication with a first code',
-    description: 'Signs out every other session.',
+    description: 'Signs out every other session. The answer has 10 one-time recovery codes; they are shown only in this answer.',
     body: z.object({ code: z.string().max(20) }),
     handler: async ({ auth: who, body, req }) => {
       await twoFactorAttempts(who.user._id);
       return twoFactor.confirmSetup(who, body, req);
+    },
+  },
+  {
+    method: 'post', path: '/me/two-factor/recovery-codes', auth: 'user', tag, limiter: authLimiter, summary: 'Replace your recovery codes',
+    description: 'Needs your password and a code from the authenticator app (not a recovery code). The previous codes stop working at once. The new ones are shown only in this answer.',
+    body: z.object({ password: z.string().min(1, 'is required').max(200), code: z.string().max(20) }),
+    handler: async ({ auth: who, body, req }) => {
+      await auth.assertPassword(who.user._id, body.password);
+      return twoFactor.regenerateRecoveryCodes(who, body, req);
+    },
+  },
+  {
+    method: 'post', path: '/me/two-factor/disable', auth: 'user', tag, limiter: authLimiter, summary: 'Turn off two-factor authentication',
+    description: 'Needs your password and a code from the authenticator app or a recovery code. Signs out every other session.',
+    body: z.object({ password: z.string().min(1, 'is required').max(200), ...secondFactor }).refine(notBoth, notBothMessage),
+    handler: async ({ auth: who, body, req }) => {
+      await auth.assertPassword(who.user._id, body.password);
+      return twoFactor.disableTwoFactor(who, { code: body.code, recoveryCode: body.recoveryCode }, req);
     },
   },
   { method: 'get', path: '/me/sessions', auth: 'user', tag, summary: 'Active sessions', handler: ({ auth: who }) => auth.listSessions(who) },
@@ -128,8 +152,8 @@ export const authRoutes = [
   },
   {
     method: 'post', path: '/me/delete', auth: 'user', tag, limiter: authLimiter, summary: 'Delete your account',
-    description: 'Also deletes every project in organizations you own.',
-    body: z.object({ password: z.string().max(200), confirm: z.string().max(254) }),
+    description: 'Also deletes every project in organizations you own. With two-factor authentication on, also send `code` or `recoveryCode`.',
+    body: z.object({ password: z.string().max(200), confirm: z.string().max(254), ...secondFactor }).refine(notBoth, notBothMessage),
     handler: async ({ auth: who, body, req, res }) => { await auth.deleteAccount(who, body, { req }); clearSessionCookie(res); },
   },
 ];

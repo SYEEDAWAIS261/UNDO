@@ -13,6 +13,7 @@ import { Field, FormError, PASSWORD_HINT, rules, useZodForm } from '../../compon
 import { Pager, Time, useFilters } from '../../components/Lists.jsx';
 import { DemoChip } from '../../components/Status.jsx';
 import { formatDate } from '../../utils/format.js';
+import { RecoveryCodesDialog, SecondFactorFields, checkFactor, factorBody, factorDefaults, factorFields } from '../../components/TwoFactor.jsx';
 
 const ZONES = ['UTC', ...(Intl.supportedValuesOf?.('timeZone') || [])].filter((z2, i, a) => a.indexOf(z2) === i);
 
@@ -47,40 +48,77 @@ const deviceName = (ua = '') => {
   return `${browser} on ${os}`;
 };
 
+/** Changing the password. With two-factor on it also asks for a code or a recovery code. */
+function PasswordPanel({ twoFactor, onChanged }) {
+  const toast = useToast();
+  const base = { currentPassword: z.string().min(1, 'Enter your current password'), newPassword: rules.password, confirm: z.string() };
+  const schema = z.object({ ...base, ...factorFields }).superRefine((v, ctx) => {
+    if (v.newPassword !== v.confirm) ctx.addIssue({ code: 'custom', path: ['confirm'], message: 'The passwords do not match' });
+    if (twoFactor) checkFactor(v, ctx);
+  });
+  const form = useZodForm(schema, { currentPassword: '', newPassword: '', confirm: '', ...factorDefaults });
+  const change = async (values) => {
+    await api.post('/me/password', { currentPassword: values.currentPassword, newPassword: values.newPassword, ...(twoFactor ? factorBody(values) : {}) });
+    form.reset();
+    onChanged();
+    toast.success('Your password was changed');
+  };
+  return (
+    <Panel title="Change password" text="Other devices are signed out.">
+      <form className="panel-body form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={form.submit(change)}>
+        <FormError form={form} />
+        <Field form={form} name="currentPassword" label="Current password" type="password" autoComplete="current-password" />
+        <Field form={form} name="newPassword" label="New password" type="password" autoComplete="new-password" hint={PASSWORD_HINT} />
+        <Field form={form} name="confirm" label="Confirm new password" type="password" autoComplete="new-password" />
+        {twoFactor && <SecondFactorFields form={form} />}
+        <div><Button type="submit" disabled={form.busy}>{form.busy ? 'Saving…' : 'Change password'}</Button></div>
+      </form>
+    </Panel>
+  );
+}
+
+const RECOVERY_TYPED = /^[0-9A-Za-z]{16}$/;
+const factorReady = (f) => (f.method === 'recovery' ? RECOVERY_TYPED.test(f.recoveryCode.replace(/[\s-]/g, '')) : /^\d{3} ?\d{3}$/.test(f.code.trim()));
+
 export function Security() {
   const { user, clear } = useAuth();
-  const toast = useToast();
   const navigate = useNavigate();
   const sessions = useGet('/me/sessions');
+  const twoFactorStatus = useGet('/me/two-factor');
   const [dialog, setDialog] = useState(null);
   const [password, setPassword] = useState('');
-  const form = useZodForm(z.object({ currentPassword: z.string().min(1, 'Enter your current password'), newPassword: rules.password, confirm: z.string() }).refine((v) => v.newPassword === v.confirm, { path: ['confirm'], message: 'The passwords do not match' }), { currentPassword: '', newPassword: '', confirm: '' });
+  const [factor, setFactor] = useState(factorDefaults);
+  const twoFactor = user.twoFactorEnabled;
   const end = useAct((id) => api.delete(`/me/sessions/${id}`), { success: 'The session was ended' });
   const leave = { leaves: true, onSuccess: () => { clear(); navigate('/login'); } };
   const endAll = useAct(() => api.post('/auth/logout-all'), leave);
-  const remove = useAct((confirm) => api.post('/me/delete', { password, confirm }), leave);
+  const remove = useAct((confirm) => api.post('/me/delete', { password, confirm, ...(twoFactor ? factorBody(factor) : {}) }), leave);
+  const closeDelete = () => { setDialog(null); setPassword(''); setFactor(factorDefaults); };
+  const recovery = factor.method === 'recovery';
   return (
     <>
       <PageHead title="Account security" />
       <div className="sections" style={{ maxWidth: 760 }}>
-        <Panel title="Change password" text="Other devices are signed out.">
-          <form className="panel-body form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={form.submit(async ({ currentPassword, newPassword }) => { await api.post('/me/password', { currentPassword, newPassword }); form.reset(); sessions.refetch(); toast.success('Your password was changed'); })}>
-            <FormError form={form} />
-            <Field form={form} name="currentPassword" label="Current password" type="password" autoComplete="current-password" />
-            <Field form={form} name="newPassword" label="New password" type="password" autoComplete="new-password" hint={PASSWORD_HINT} />
-            <Field form={form} name="confirm" label="Confirm new password" type="password" autoComplete="new-password" />
-            <div><Button type="submit" disabled={form.busy}>{form.busy ? 'Saving…' : 'Change password'}</Button></div>
-          </form>
-        </Panel>
-        <TwoFactorPanel onEnabled={() => sessions.refetch()} />
+        <PasswordPanel key={twoFactor ? 'with-code' : 'password-only'} twoFactor={twoFactor} onChanged={() => { sessions.refetch(); if (twoFactor) twoFactorStatus.refetch(); }} />
+        <TwoFactorPanel status={twoFactorStatus} onChanged={() => sessions.refetch()} />
         <Panel title="Active sessions" actions={<Button size="sm" variant="outline" onClick={() => setDialog('all')}>Sign out everywhere</Button>}>
           <QueryView query={sessions}>{(list) => <ul className="list">{list.map((s) => <li key={s.id} className="list-row"><div><strong style={{ fontWeight: 600 }}>{deviceName(s.userAgent)}</strong>{s.current && <span className="chip ms-2">This device</span>}<span className="sub">{s.ip}, last used <Time value={s.lastUsedAt} /></span></div>{!s.current && <Button size="sm" variant="outline" disabled={end.isPending} onClick={() => end.mutate(s.id)}>End session</Button>}</li>)}</ul>}</QueryView>
         </Panel>
         <Panel title="Delete account" className="panel-danger"><div className="panel-body"><p>Deletes your account, the organizations you own and all their projects. Connected applications lose access immediately.</p><Button className="mt-3" variant="outline-danger" onClick={() => setDialog('delete')}>Delete account</Button></div></Panel>
       </div>
       <ConfirmDialog show={dialog === 'all'} title="Sign out everywhere" confirmLabel="Sign out everywhere" busy={endAll.isPending} onClose={() => setDialog(null)} onConfirm={() => endAll.mutate()}>Every device, including this one, has to sign in again.</ConfirmDialog>
-      <ConfirmDialog show={dialog === 'delete'} title="Delete account" confirmLabel="Delete account" tone="danger" confirmText={user.email} busy={remove.isPending || !password} onClose={() => { setDialog(null); setPassword(''); }} onConfirm={(typed) => remove.mutate(typed)}>
+      <ConfirmDialog show={dialog === 'delete'} title="Delete account" confirmLabel="Delete account" tone="danger" confirmText={user.email} busy={remove.isPending} disabled={!password || (twoFactor && !factorReady(factor))} onClose={closeDelete} onConfirm={(typed) => remove.mutate(typed)}>
         <p>This cannot be undone.</p><label className="form-label mt-3" htmlFor="delete-password">Your password</label><input id="delete-password" type="password" className="form-control" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        {twoFactor && (
+          <div className="mt-3">
+            <label className="form-label" htmlFor="delete-factor">{recovery ? 'Recovery code' : 'Authentication code'}</label>
+            <input
+              id="delete-factor" className="form-control" autoComplete={recovery ? 'off' : 'one-time-code'} spellCheck={false} inputMode={recovery ? 'text' : 'numeric'} maxLength={recovery ? 24 : 7}
+              value={recovery ? factor.recoveryCode : factor.code} onChange={(e) => setFactor({ ...factor, [recovery ? 'recoveryCode' : 'code']: e.target.value })}
+            />
+            <button type="button" className="btn btn-link p-0 mt-1" onClick={() => setFactor({ ...factorDefaults, method: recovery ? 'code' : 'recovery' })}>{recovery ? 'Use a code from your authenticator app' : 'Use a recovery code instead'}</button>
+          </div>
+        )}
       </ConfirmDialog>
     </>
   );
@@ -99,15 +137,19 @@ function QrImage({ text }) {
   return src ? <img src={src} width={192} height={192} alt="QR code to add UNDO to your authenticator app" style={{ imageRendering: 'pixelated' }} /> : <div style={{ width: 192, height: 192 }} />;
 }
 
-function TwoFactorPanel({ onEnabled }) {
+function TwoFactorPanel({ status, onChanged }) {
   const { reload } = useAuth();
   const toast = useToast();
-  const status = useGet('/me/two-factor');
+  const [mode, setMode] = useState(null); // 'password' | 'regenerate' | 'disable' while a form is open
   const [setup, setSetup] = useState(null); // { secret, otpauthUrl } while turning it on
-  const [asking, setAsking] = useState(false);
+  const [codes, setCodes] = useState(null); // new recovery codes, only while their dialog is open
   const passwordForm = useZodForm(z.object({ password: z.string().min(1, 'Enter your password') }), { password: '' });
   const codeForm = useZodForm(z.object({ code: z.string().trim().regex(/^\d{3} ?\d{3}$/, 'Enter the 6-digit code from your app') }), { code: '' });
-  const stop = () => { setSetup(null); setAsking(false); passwordForm.reset(); codeForm.reset(); };
+  const withFactor = z.object({ password: z.string().min(1, 'Enter your password'), ...factorFields }).superRefine(checkFactor);
+  const regenerateForm = useZodForm(withFactor, { password: '', ...factorDefaults });
+  const disableForm = useZodForm(withFactor, { password: '', ...factorDefaults });
+  const stop = () => { setSetup(null); setMode(null); [passwordForm, codeForm, regenerateForm, disableForm].forEach((f) => f.reset()); };
+  const refresh = () => Promise.all([status.refetch(), reload()]);
 
   const start = async ({ password }) => {
     const { data } = await api.post('/me/two-factor/setup', { password });
@@ -115,19 +157,64 @@ function TwoFactorPanel({ onEnabled }) {
     setSetup(data);
   };
   const confirm = async ({ code }) => {
-    await api.post('/me/two-factor/confirm', { code: code.replace(/\s/g, '') });
+    const { data } = await api.post('/me/two-factor/confirm', { code: code.replace(/\s/g, '') });
     stop();
-    await Promise.all([status.refetch(), reload()]);
-    onEnabled();
+    setCodes(data.recoveryCodes);
+    await refresh();
+    onChanged();
     toast.success('Two-factor authentication is on');
   };
+  const regenerate = async ({ password, code }) => {
+    const { data } = await api.post('/me/two-factor/recovery-codes', { password, code: code.replace(/\s/g, '') });
+    stop();
+    setCodes(data.recoveryCodes);
+    await status.refetch();
+  };
+  const disable = async (values) => {
+    await api.post('/me/two-factor/disable', { password: values.password, ...factorBody(values) });
+    stop();
+    await refresh();
+    onChanged();
+    toast.success('Two-factor authentication is off');
+  };
+
+  const cancel = <Button variant="outline" onClick={stop}>Cancel</Button>;
+  const enabledView = (s) => (
+    <div className="form-stack">
+      <Note tone="good">On since <Time value={s.enabledAt} />. Signing in asks for a code from your authenticator app.</Note>
+      <p className="mb-0">Recovery codes left: <strong data-testid="recovery-codes-left">{s.recoveryCodesLeft}</strong> of 10</p>
+      {s.recoveryCodesLeft <= 2 && (
+        <Note tone="warn">{s.recoveryCodesLeft === 0 ? 'You have no recovery codes left.' : `Only ${s.recoveryCodesLeft} recovery code${s.recoveryCodesLeft === 1 ? ' is' : 's are'} left.`} Create new ones so you can still sign in if you lose your phone.</Note>
+      )}
+      {mode === 'regenerate' ? (
+        <form className="form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={regenerateForm.submit(regenerate)}>
+          <p className="mb-0">New codes replace all your current ones at once. This needs your authenticator app.</p>
+          <FormError form={regenerateForm} />
+          <Field form={regenerateForm} name="password" label="Your password" type="password" autoComplete="current-password" autoFocus />
+          <SecondFactorFields form={regenerateForm} allowRecovery={false} />
+          <div className="row-flex"><Button type="submit" disabled={regenerateForm.busy}>{regenerateForm.busy ? 'Creating…' : 'Create new codes'}</Button>{cancel}</div>
+        </form>
+      ) : mode === 'disable' ? (
+        <form className="form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={disableForm.submit(disable)}>
+          <Note tone="warn">Without two-factor authentication, anyone with your password can sign in. Other devices are signed out.</Note>
+          <FormError form={disableForm} />
+          <Field form={disableForm} name="password" label="Your password" type="password" autoComplete="current-password" autoFocus />
+          <SecondFactorFields form={disableForm} />
+          <div className="row-flex"><Button type="submit" variant="danger" disabled={disableForm.busy}>{disableForm.busy ? 'Turning off…' : 'Turn off two-factor authentication'}</Button>{cancel}</div>
+        </form>
+      ) : (
+        <div className="row-flex flex-wrap">
+          <Button variant="outline" onClick={() => setMode('regenerate')}>Create new recovery codes</Button>
+          <Button variant="outline-danger" onClick={() => setMode('disable')}>Turn off</Button>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <Panel title="Two-factor authentication" text="Signing in also needs a code from an authenticator app on your phone.">
       <div className="panel-body">
-        <QueryView query={status}>{(s) => (s.enabled ? (
-          <Note tone="good">On since <Time value={s.enabledAt} />. Signing in asks for a code from your authenticator app.</Note>
-        ) : setup ? (
+        <QueryView query={status}>{(s) => (s.enabled ? enabledView(s) : setup ? (
           <div className="form-stack" style={{ maxWidth: 520 }}>
             <p>1. Scan this code with an authenticator app, such as Google Authenticator, Microsoft Authenticator or 1Password.</p>
             <QrImage text={setup.otpauthUrl} />
@@ -137,20 +224,21 @@ function TwoFactorPanel({ onEnabled }) {
             <form className="form-stack" noValidate onSubmit={codeForm.submit(confirm)}>
               <FormError form={codeForm} />
               <Field form={codeForm} name="code" label="Authentication code" inputMode="numeric" autoComplete="one-time-code" maxLength={7} />
-              <div className="row-flex"><Button type="submit" disabled={codeForm.busy}>{codeForm.busy ? 'Checking…' : 'Turn on'}</Button><Button variant="outline" onClick={stop}>Cancel</Button></div>
+              <div className="row-flex"><Button type="submit" disabled={codeForm.busy}>{codeForm.busy ? 'Checking…' : 'Turn on'}</Button>{cancel}</div>
             </form>
-            <Note>Other devices are signed out when it is turned on.</Note>
+            <Note>Other devices are signed out when it is turned on. You then get recovery codes for when you do not have your phone.</Note>
           </div>
-        ) : asking ? (
+        ) : mode === 'password' ? (
           <form className="form-stack" style={{ maxWidth: 440 }} noValidate onSubmit={passwordForm.submit(start)}>
             <FormError form={passwordForm} />
             <Field form={passwordForm} name="password" label="Your password" type="password" autoComplete="current-password" autoFocus />
-            <div className="row-flex"><Button type="submit" disabled={passwordForm.busy}>{passwordForm.busy ? 'Checking…' : 'Continue'}</Button><Button variant="outline" onClick={stop}>Cancel</Button></div>
+            <div className="row-flex"><Button type="submit" disabled={passwordForm.busy}>{passwordForm.busy ? 'Checking…' : 'Continue'}</Button>{cancel}</div>
           </form>
         ) : (
-          <><p>Off. Anyone with your password can sign in.</p><Button onClick={() => setAsking(true)}>Turn on two-factor authentication</Button></>
+          <><p>Off. Anyone with your password can sign in.</p><Button onClick={() => setMode('password')}>Turn on two-factor authentication</Button></>
         ))}</QueryView>
       </div>
+      <RecoveryCodesDialog codes={codes} onDone={() => setCodes(null)} />
     </Panel>
   );
 }

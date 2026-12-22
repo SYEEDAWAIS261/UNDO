@@ -95,3 +95,6 @@ pre.value { margin: 0; max-height: 220px; overflow: auto; }
 .toast-item > svg { flex: none; margin-top: 1px; font-size: 1.25rem; color: #8fe0b5; } .toast-item.bad > svg { color: #ffb0a8; }
 .toast-item span { flex: 1; } .toast-item button { border: 0; background: none; color: #c5cde0; line-height: 1; padding: 2px; }
 @keyframes toast-in { from { transform: translateY(8px); opacity: 0; } }
+/* Recovery codes, shown once: two columns, one on narrow screens. */
+.recovery-codes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 24px; margin: 0; padding: 12px 16px 12px 36px; background: var(--mist); border-radius: 6px; font-size: 1rem; letter-spacing: 0.03em; user-select: all; }
+@media (max-width: 480px) { .recovery-codes { grid-template-columns: 1fr; } }

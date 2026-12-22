@@ -96,7 +96,30 @@ When the API or the worker starts, it warns if stored secrets need a key it does
 
 If stored secrets need a key that is not configured, a key was removed too early: put it back in `ENCRYPTION_PREVIOUS_KEYS` and restart. Nothing is lost while the key exists. Meanwhile, signed requests with those API keys are answered with 503, people whose two-factor secret is affected cannot finish signing in (503 `SECRET_UNAVAILABLE`, never a sign-in without the code), and webhook restores are retried for about four minutes, then fail with `WEBHOOK_SECRET_UNAVAILABLE`; nothing is sent to the customer, so request the restore again once the key is back.
 
-**Two-factor authentication.** Codes tried per person are counted in the same shared counters: `RATE_LIMIT_TWO_FACTOR_PER_15_MIN` (10 by default) over all sign-ins and setups. When they cannot be counted, the code step answers 503 and nobody signs in without a code. Secrets are listed with the other stored secrets, so `npm run keys:rotate` covers them.
+**Two-factor authentication.** Codes tried per person are counted in the same shared counters: `RATE_LIMIT_TWO_FACTOR_PER_15_MIN` (10 by default) over all sign-ins and setups. When they cannot be counted, the code step answers 503 and nobody signs in without a code. Secrets are listed with the other stored secrets, so `npm run keys:rotate` covers them. Recovery codes are stored only as hashes, are not encrypted, and are not touched by `keys:rotate`: changing or losing `ENCRYPTION_KEY` never affects them.
+
+**Resetting someone's two-factor authentication.** When a person has lost both their authenticator app and their recovery codes, a platform administrator can reset it under **Users** in the admin console. That needs the administrator's password and, if they use two-factor authentication, their own authenticator code (never a recovery code). An administrator cannot reset their own there.
+
+On the server, which also covers the last administrator and an administrator's own account:
+
+```
+npm run admin:reset-2fa -- person@example.com          # shows what would happen, changes nothing
+npm run admin:reset-2fa -- person@example.com --yes    # resets
+```
+
+Without `--yes` it prints the database (host and name only), the account (email masked, id, role, status), whether two-factor authentication is on and since when, and how many sessions would end. Nothing changes. With `--yes` it does the same reset as the admin console, in one transaction: the authenticator app and all recovery codes are removed, waiting sign-ins are cancelled, every session of the person ends, and an `admin.2fa_reset` entry is written to the audit log with the actor `command line`. The person is then told by email, if email is configured. An account marked as using two-factor authentication whose record is missing (signing in is refused with 503 `TWO_FACTOR_UNAVAILABLE`) is repaired the same way. It never prints a password, a secret or a code.
+
+Exit codes of `npm run admin:reset-2fa`:
+
+| Code | Meaning |
+| --- | --- |
+| 0 | The reset was done, or two-factor authentication is already off for that account (it prints "Nothing to do"; `--yes` changes nothing either) |
+| 2 | Dry run: run without `--yes`, nothing was changed |
+| 1 | Wrong usage, no account with that email, the database cannot be reached (Node prints an error trace, without the connection's credentials), or the reset failed (nothing was changed) |
+
+A script that must know whether a reset happened should read the output, not only the exit code: 0 also means "already off".
+
+**Going back to a version without recovery codes** (Phase 1, step C1). Authenticator apps keep working, and sessions started with a recovery code stay valid. Recovery codes stay in the database but are not accepted, so someone who has lost their phone needs an administrator. Such a version has no reset in the admin console and no `admin:reset-2fa`: turning someone's two-factor authentication off then means removing their record in `twofactors` and the `twoFactorEnabledAt` field of their user by hand.
 
 **Going back to a version without two-factor authentication** (before Phase 1, step C). Such a version ignores it: people who turned it on sign in with their password alone. Their settings stay in the database and apply again after an upgrade. Keep the previous encryption keys while running such a version, because its `keys:rotate` does not rotate two-factor secrets.
 

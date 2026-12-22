@@ -30,7 +30,7 @@ function Sidebar({ groups, footer, home }) {
 }
 
 /** Frame shared by the customer dashboard and the admin console. */
-export function Shell({ groups, footer, home, search = false, className = '' }) {
+export function Shell({ groups, footer, home, search = false, className = '', notice = null }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
@@ -73,7 +73,7 @@ export function Shell({ groups, footer, home, search = false, className = '' }) 
             </Dropdown.Menu>
           </Dropdown>
         </header>
-        <main id="content" className="page" tabIndex={-1} style={{ outline: 'none' }}><Outlet /></main>
+        <main id="content" className="page" tabIndex={-1} style={{ outline: 'none' }}>{notice}<Outlet /></main>
       </div>
     </div>
   );
