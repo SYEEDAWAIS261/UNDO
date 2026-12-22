@@ -29,6 +29,13 @@ jobs:
       - run: npm run lint
       - run: npm run build
       - name: OpenAPI document is up to date
+        # The generator only reads the route definitions, but loading them validates the API's
+        # configuration. These CI-only placeholders satisfy that check; nothing connects to the
+        # address (a closed port) and no secret is real.
+        env:
+          MONGODB_URI: mongodb://127.0.0.1:9/undo-openapi-ci
+          JWT_SECRET: openapi-ci-placeholder-not-a-secret-000000
+          ENCRYPTION_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
         run: |
           npm run openapi
           git diff --exit-code
