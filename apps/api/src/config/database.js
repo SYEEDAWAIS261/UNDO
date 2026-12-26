@@ -1,5 +1,6 @@
 import mongoose from 'mongoose';
 import { env } from './env.js';
+import { codedError } from '../utils/safe-error.js';
 import { logger } from './logger.js';
 
 mongoose.set('strictQuery', true);
@@ -14,7 +15,7 @@ export async function connectDatabase(uri = env.MONGODB_URI) {
   if (!transactional) {
     const message = 'MongoDB is not a replica set, so transactions are unavailable';
     // A crash between two writes could then leave an event and its record out of step.
-    if (env.isProduction) throw new Error(`${message}. UNDO does not run in production without them`);
+    if (env.isProduction) throw codedError('DATABASE_NOT_REPLICA_SET');
     logger.warn(`${message}. This is acceptable for trying things out only.`);
   }
   mongoose.connection.on('disconnected', () => { if (!closing) logger.error('MongoDB disconnected'); });

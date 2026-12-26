@@ -9,7 +9,7 @@ import { Job, RecoveryRequest, User } from '../../apps/api/src/models/index.js';
 import { handlers } from '../../apps/api/src/jobs/handlers.js';
 import { logger } from '../../apps/api/src/config/logger.js';
 import { enqueue } from '../../apps/api/src/jobs/queue.js';
-import { logSafe, shownJobError, storedJobError } from '../../apps/api/src/utils/safe-error.js';
+import { codedError, logSafe, shownJobError, startupFailure, storedJobError } from '../../apps/api/src/utils/safe-error.js';
 
 const require = createRequire(import.meta.url);
 const SECRET = 'S3CR3T-ERROR-3131';
@@ -106,6 +106,30 @@ describe('logged errors', () => {
       const res = await fetch(`${api.origin}/api/v1/auth/login`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: `{"email": ${SECRET}` });
       expect(res.status).toBe(400);
     });
+    expect(logs).not.toContain(SECRET);
+  });
+});
+
+describe('startup failures', () => {
+  it('have fixed descriptions for known codes only, and none from an error\'s own text', () => {
+    expect(startupFailure(codedError('DATABASE_NOT_REPLICA_SET'))).toEqual({ code: 'DATABASE_NOT_REPLICA_SET', text: expect.stringMatching(/^MongoDB is not a replica set/) });
+    expect(startupFailure(Object.assign(new Error(`getaddrinfo ${SECRET}`), { name: 'MongooseServerSelectionError' }))).toMatchObject({ code: 'DATABASE_UNAVAILABLE' });
+    expect(startupFailure(Object.assign(new Error(`listen ${SECRET}`), { code: 'EADDRINUSE' }))).toMatchObject({ code: 'EADDRINUSE' });
+    // An unknown error has no description: it is logged as "Startup failed" with class, code and frames.
+    expect(startupFailure(new Error(SECRET))).toBeNull();
+    expect(startupFailure(Object.assign(new Error(SECRET), { code: 'SOMETHING_ELSE' }))).toBeNull();
+    for (const error of [codedError('DATABASE_NOT_REPLICA_SET'), new Error(SECRET), Object.assign(new Error(SECRET), { code: 'EADDRINUSE' })]) {
+      expect(JSON.stringify(startupFailure(error)) + JSON.stringify(logSafe(error))).not.toContain(SECRET);
+    }
+  });
+
+  it('are logged with the description, never the message, at fatal level', async () => {
+    const known = startupFailure(codedError('DATABASE_NOT_REPLICA_SET'));
+    const logs = await logsOf(async () => {
+      logger.fatal({ err: Object.assign(new Error(SECRET), { code: 'DATABASE_NOT_REPLICA_SET' }), code: known.code }, `Startup failed: ${known.text}`);
+      logger.fatal({ err: new Error(SECRET) }, 'Startup failed');
+    });
+    expect(logs).toContain('Startup failed: MongoDB is not a replica set');
     expect(logs).not.toContain(SECRET);
   });
 });

@@ -110,6 +110,12 @@ describe('step-up itself', () => {
   });
 
   it('counts every try towards the person\'s limit', async () => {
+    // Tries are counted in fixed 15-minute windows of the clock. Every try here must fall in one
+    // window, or the count starts again: start 5 minutes into the next window (ahead of the real
+    // time, so sessions stay valid), which leaves room for the small steps next() takes.
+    const WINDOW = 15 * 60_000;
+    const start = Math.ceil(Date.now() / WINDOW) * WINDOW + 5 * 60_000;
+    clockAt(start);
     const account = await enrolled();
     account.next();
     const answers = [];
@@ -118,6 +124,7 @@ describe('step-up itself', () => {
     expect(answers).toEqual([400, 400, 400, 400, 400, 400, 400, 400, 429, 429]);
     // A right code is refused too while the limit holds.
     expect((await stepUp(account, account.next())).status).toBe(429);
+    expect(Math.floor(account.now() / WINDOW)).toBe(Math.floor(start / WINDOW));
   });
 
   it('answers 503, never a pass, when the account says two-factor is on but its record is missing', async () => {

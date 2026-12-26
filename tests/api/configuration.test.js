@@ -1,5 +1,6 @@
 // Starts the real server process with wrong production settings. It has to refuse, and say why.
 import { spawn } from 'node:child_process';
+import net from 'node:net';
 import { describe, expect, it } from 'vitest';
 
 const good = {
@@ -41,10 +42,33 @@ describe('production refuses to start', () => {
     expect(output).not.toContain(good.ENCRYPTION_KEY);
   });
 
+  it('logs a fixed description of an unreachable database, never the driver\'s text or the address', async () => {
+    // The driver's message names the host it could not find, and the address carries a password.
+    const uri = 'mongodb://s3cr3t-user:s3cr3t-pass-4646@s3cr3t-host-4646.invalid:1/x?serverSelectionTimeoutMS=300';
+    const { code, output } = await start({ MONGODB_URI: uri });
+    expect(code).not.toBe(0);
+    expect(output).toContain('Startup failed: Could not connect to MongoDB. Check MONGODB_URI');
+    expect(output).toContain('"code":"DATABASE_UNAVAILABLE"');
+    expect(output.toLowerCase()).not.toContain('s3cr3t');
+  });
+
+  it('logs a fixed description when the port is taken', async () => {
+    const blocker = net.createServer().listen(4781, '0.0.0.0');
+    await new Promise((resolve) => { blocker.once('listening', resolve); });
+    try {
+      const { code, output } = await start({ MONGODB_URI: process.env.TEST_MONGODB_URI.replace('/?', '/undo_test_port?'), PORT: '4781' });
+      expect(code).not.toBe(0);
+      expect(output).toContain('Could not start the HTTP server: The port is already in use');
+      expect(output).toContain('"code":"EADDRINUSE"');
+    } finally { blocker.close(); }
+  });
+
   // Needs a MongoDB that is not a replica set: TEST_STANDALONE_URI=mongodb://127.0.0.1:27018/x
   it.skipIf(!process.env.TEST_STANDALONE_URI)('on a database without transactions', async () => {
     const { code, output } = await start({ MONGODB_URI: process.env.TEST_STANDALONE_URI });
     expect(code).not.toBe(0);
     expect(output).toMatch(/not a replica set/);
+    expect(output).toContain('Startup failed: MongoDB is not a replica set, so transactions are unavailable. UNDO does not run in production without them');
+    expect(output).toContain('"code":"DATABASE_NOT_REPLICA_SET"');
   });
 });

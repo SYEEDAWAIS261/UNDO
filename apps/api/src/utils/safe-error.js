@@ -72,7 +72,25 @@ export function shownJobError(stored) {
   return `${match[1]}: ${jobErrorText(match[1])}`;
 }
 
+/**
+ * Known reasons the API refuses to start, each with a fixed description written by UNDO. Only these
+ * descriptions are logged: never an error's own message, which can quote a host, a value or a
+ * driver's text. Any other failure is logged as "Startup failed" with its class, code and frames.
+ */
+const STARTUP_TEXT = {
+  DATABASE_NOT_REPLICA_SET: 'MongoDB is not a replica set, so transactions are unavailable. UNDO does not run in production without them',
+  DATABASE_UNAVAILABLE: 'Could not connect to MongoDB. Check MONGODB_URI, or start a local database with "npm run db:up"',
+  EADDRINUSE: 'The port is already in use. Stop the other process or set PORT',
+  EACCES: 'The API is not allowed to listen on this port. Choose another PORT',
+};
+
+/** The code and fixed description of a startup failure, or null when the reason is not a known one. */
+export function startupFailure(error) {
+  const code = errorCode(error);
+  return STARTUP_TEXT[code] ? { code, text: STARTUP_TEXT[code] } : null;
+}
+
 /** An error made with a code, for code paths that need to throw one. */
 export function codedError(code) {
-  return Object.assign(new Error(jobErrorText(code)), { code });
+  return Object.assign(new Error(STARTUP_TEXT[code] || jobErrorText(code)), { code });
 }

@@ -8,6 +8,7 @@ import { warnAboutRateLimitStore } from './middleware/limits.js';
 import { startWorker } from './jobs/queue.js';
 import { markInstallation } from './services/installation.service.js';
 import { handlers, schedule } from './jobs/handlers.js';
+import { startupFailure } from './utils/safe-error.js';
 
 async function start() {
   await connectDatabase();
@@ -23,7 +24,11 @@ async function start() {
     warnAboutRateLimitStore(logger);
     if (env.TEST_INSTALLATION && env.isProduction) logger.warn('TEST_INSTALLATION is on: load tests and recovery drills accept this installation as a target. Turn it off for a real installation');
   });
-  server.on('error', (err) => { logger.fatal({ err }, 'Could not start the HTTP server'); process.exit(1); });
+  server.on('error', (err) => {
+    const known = startupFailure(err);
+    logger.fatal({ err, code: known?.code }, known ? `Could not start the HTTP server: ${known.text}` : 'Could not start the HTTP server');
+    process.exit(1);
+  });
 
   let stopping = false;
   const stop = async (signal) => {
@@ -42,8 +47,9 @@ async function start() {
 }
 
 start().catch((error) => {
-  const unreachable = error.name === 'MongooseServerSelectionError';
-  logger.fatal(unreachable ? `Could not connect to MongoDB: ${error.message}. Start it with "npm run db:up"` : { err: error }, unreachable ? undefined : 'Startup failed');
+  // Fixed descriptions for known reasons only; the error itself is logged by class, code and frames.
+  const known = startupFailure(error);
+  logger.fatal({ err: error, code: known?.code }, known ? `Startup failed: ${known.text}` : 'Startup failed');
   process.exitCode = 1;
   setTimeout(() => process.exit(1), 200);
 });
