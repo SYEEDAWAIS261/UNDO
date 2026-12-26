@@ -125,7 +125,13 @@ describe('restore handlers', () => {
     const { undo } = client([ok]);
     expect(await undo.registry.execute(restore)).toMatchObject({ status: 'unsupported' });
     undo.registerHandler('a', { applyFields: async () => { throw new Error('boom'); } });
-    expect(await undo.registry.execute(restore)).toMatchObject({ status: 'failed', message: 'boom' });
+    // The error's own text never leaves the application (it can quote values): a code, the class
+    // and a correlation ID do. The full error goes only to onError.
+    const seen = [];
+    const thrown = await undo.registry.execute(restore, { onError: (error, info) => seen.push([error.message, info.correlationId]) });
+    expect(thrown).toMatchObject({ status: 'failed', code: 'HANDLER_EXCEPTION', errorClass: 'Error' });
+    expect(JSON.stringify(thrown)).not.toContain('boom');
+    expect(seen).toEqual([['boom', thrown.correlationId]]);
     expect(await undo.registry.execute({ ...restore, mode: 'recreate' })).toMatchObject({ status: 'unsupported' });
     expect(await undo.registry.execute({ ...restore, changes: [{ field: '__proto__.x' }] })).toMatchObject({ status: 'failed' });
   });

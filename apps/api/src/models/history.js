@@ -17,6 +17,8 @@ export const Event = define('Event', {
   resource: fixed(String, { required: true }),
   resourceId: fixed(String, { required: true }),
   resourceLabel: fixed(String),
+  /** The field the label was taken from, when the SDK says so. Lets the label be hidden with it. */
+  resourceLabelField: fixed(String),
   operation: fixed(String, { enum: OPERATIONS, required: true }),
   payload: { type: new Schema(payloadField, { _id: false }), required: true, immutable: true },
   payloadHash: fixed(String, { required: true, select: false }),
@@ -63,10 +65,26 @@ export const ResourceState = define('ResourceState', {
   resource: { type: String, required: true },
   resourceId: { type: String, required: true },
   resourceLabel: String,
+  /** The field the label came from, or null when its origin is not known. */
+  resourceLabelField: String,
   version: { type: Number, required: true, default: 0 },
   deleted: { type: Boolean, default: false },
   state: { type: new Schema(payloadField, { _id: false }), required: true },
   redactedFields: [String],
+  /**
+   * Set once, never cleared: the label shows a value that is private. Kept apart from `state`, so
+   * nothing that replaces the state (a create, a recreate, a replay) can turn it off.
+   */
+  labelHidden: Boolean,
+  /**
+   * Paths that were ever private in this record's history, in the "[]" grammar. Only ever grows,
+   * and survives creates, recreates, replays and retention, which removes old events.
+   */
+  privatePaths: [String],
+  /** Set once, never cleared: the record has private paths, so labels of unknown origin are hidden. */
+  hasPrivatePaths: Boolean,
+  /** Set once, never cleared: more private paths than UNDO checks; every older value is hidden. */
+  privacyLocked: Boolean,
   lastEventAt: Date,
 }, {
   indexes: [
@@ -103,7 +121,20 @@ export const RecoveryRequest = define('RecoveryRequest', {
   attempts: { type: Number, default: 0 },
   lease: { id: String, expiresAt: Date },
   error: { code: String, message: String },
+  /** 2 for requests made by a version that stores no free text in errors and notes (D9). */
+  textVersion: Number,
   conflict: { type: new Schema(payloadField, { _id: false }) },
+  /** Fields the application did not restore because they are calculated, never stored. */
+  skippedFields: [{ _id: false, field: String, reason: { type: String, enum: shared.SKIP_REASONS } }],
+  /** How each requested part was verified: by UNDO from the reported value, or by the application. */
+  verification: [{ _id: false, field: String, check: { type: String, enum: shared.CHECKS }, by: { type: String, enum: ['value', 'application'] } }],
+  /** Paths the application kept private in its report. Their values never reached UNDO. */
+  privateFields: [String],
+  /** Fixed codes for what the application reported besides the result, such as a skipped field that is stored. */
+  notices: [String],
+  correlationId: String,
+  /** The private paths sent with the instruction. The result is checked against exactly these. */
+  sentPrivatePaths: [String],
   resultEventId: String,
   finishedAt: Date,
   expiresAt: { type: Date, required: true },

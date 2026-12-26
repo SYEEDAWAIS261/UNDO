@@ -15,6 +15,7 @@ import { assertPassword } from '../services/auth.service.js';
 import * as twoFactor from '../services/two-factor.service.js';
 import { authLimiter } from '../middleware/limits.js';
 import { WORKER_STALE_MS } from '../jobs/queue.js';
+import { shownJobError } from '../utils/safe-error.js';
 import { badRequest, conflict, notFound } from '../utils/errors.js';
 
 /*
@@ -153,7 +154,7 @@ export const adminRoutes = [
     handler: async ({ query }) => {
       const filter = { status: query.status };
       const [rows, total] = await Promise.all([page(Job.find(filter).sort({ updatedAt: -1 }), query).lean(), Job.countDocuments(filter)]);
-      return reply(rows.map((j) => ({ id: String(j._id), type: j.type, status: j.status, attempts: j.attempts, maxAttempts: j.maxAttempts, lastError: j.lastError || null, runAt: j.runAt, createdAt: j.createdAt })), { ...query, total });
+      return reply(rows.map((j) => ({ id: String(j._id), type: j.type, status: j.status, attempts: j.attempts, maxAttempts: j.maxAttempts, lastError: shownJobError(j.lastError), runAt: j.runAt, createdAt: j.createdAt })), { ...query, total });
     },
   },
   {

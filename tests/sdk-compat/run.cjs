@@ -159,6 +159,40 @@ test('remembers finished restores in the memory ledger, up to its limit', async 
   assert.deepEqual(await ledger.get(c), { status: 'FAILED' });
 });
 
+// Restores and privacy (1.0.0-rc.2): the same rules on every Node version.
+const restoreOf = (changes, extra = {}) => ({ recoveryId: 'rec_c', resource: 'product', resourceId: 'p1', mode: 'fields', changes, ...extra });
+const applied = (after) => ({ applyFields: async () => ({ status: 'applied', before: {}, after }) });
+
+test('keeps an excluded value out of a restore result and proves it with a private check', async () => {
+  const undo = new sdk.Undo({ ...keys, logger: quiet, excludeFields: ['costPrice'] });
+  undo.registerHandler('product', applied({ costPrice: { exists: true, value: 7 } }));
+  const result = await undo.registry.execute(
+    restoreOf([{ field: 'costPrice', action: 'set', value: 7, expected: { exists: false } }], { accepts: { skippedFields: true, privateChecks: true }, privatePaths: [] }),
+    { excludeFields: ['costPrice'] },
+  );
+  assert.equal(result.status, 'applied');
+  assert.deepEqual(result.redactedFields, ['costPrice']);
+  assert.deepEqual(result.privateChecks, [{ field: 'costPrice', check: 'equals_requested', ok: true }]);
+  assert.ok(!JSON.stringify(result).includes('"value":7'));
+});
+
+test('refuses before writing when an older server cannot verify a private value', async () => {
+  let called = false;
+  const undo = new sdk.Undo({ ...keys, logger: quiet, excludeFields: ['costPrice'] });
+  undo.registerHandler('product', { applyFields: async () => { called = true; return { status: 'applied' }; } });
+  const result = await undo.registry.execute(restoreOf([{ field: 'costPrice', action: 'set', value: 7, expected: { exists: false } }]), { excludeFields: ['costPrice'] });
+  assert.equal(result.code, 'PRIVACY_NEEDS_NEWER_SERVER');
+  assert.equal(called, false);
+});
+
+test('reports a thrown error as a code, without its text', async () => {
+  const undo = new sdk.Undo({ ...keys, logger: quiet });
+  undo.registerHandler('product', { applyFields: async () => { throw new Error('disk full: S3CR3T'); } });
+  const result = await undo.registry.execute(restoreOf([{ field: 'price', action: 'set', value: 1, expected: { exists: false } }]), {});
+  assert.equal(result.code, 'HANDLER_EXCEPTION');
+  assert.ok(!JSON.stringify(result).includes('S3CR3T'));
+});
+
 (async () => {
   let failed = 0;
   for (const { name, fn } of tests) {

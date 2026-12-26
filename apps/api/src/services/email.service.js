@@ -2,6 +2,7 @@ import nodemailer from 'nodemailer';
 import { EmailMessage } from '../models/index.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { storedJobError } from '../utils/safe-error.js';
 import { enqueue } from '../jobs/queue.js';
 
 const transport = env.emailConfigured ? nodemailer.createTransport(env.SMTP_URL) : null;
@@ -30,7 +31,8 @@ export async function deliverEmail(id, { isLastAttempt }) {
     // The text is cleared once it is no longer needed, since it can hold single-use links.
     await EmailMessage.updateOne({ _id: id }, { $set: { status: 'SENT', sentAt: new Date() }, $unset: { text: '', error: '' } });
   } catch (error) {
-    await EmailMessage.updateOne({ _id: id }, { $set: { error: String(error.message).slice(0, 300), ...(isLastAttempt ? { status: 'FAILED' } : {}) } });
+    // A mail server's answer can quote the recipient or the message: only a code is kept.
+    await EmailMessage.updateOne({ _id: id }, { $set: { error: storedJobError(error), ...(isLastAttempt ? { status: 'FAILED' } : {}) } });
     throw error;
   }
 }

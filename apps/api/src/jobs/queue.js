@@ -2,6 +2,7 @@ import { EventEmitter } from 'node:events';
 import os from 'node:os';
 import { Job, WorkerHeartbeat } from '../models/index.js';
 import { newToken } from '../utils/crypto.js';
+import { codedError, storedJobError } from '../utils/safe-error.js';
 import { logger } from '../config/logger.js';
 
 const LEASE_MS = 60_000;
@@ -59,15 +60,16 @@ async function run(job, handlers) {
   const isLastAttempt = job.attempts >= job.maxAttempts;
   try {
     // Only reached when earlier attempts ended without reporting back: the process was killed.
-    if (job.attempts > job.maxAttempts) throw new Error(`Stopped after ${job.maxAttempts} attempts that never finished`);
+    if (job.attempts > job.maxAttempts) throw codedError('JOB_NEVER_FINISHED');
     const handler = handlers[job.type];
-    if (!handler) throw new Error(`No handler for job type "${job.type}"`);
+    if (!handler) throw codedError('JOB_NO_HANDLER');
     await handler(job.payload, { attempt: job.attempts, isLastAttempt });
     await Job.updateOne(mine, { $set: { status: 'succeeded', finishedAt: new Date() }, $unset: { lastError: '' } });
   } catch (error) {
     logger.warn({ err: error, job: job.type, attempt: job.attempts }, 'Job failed');
     await Job.updateOne(mine, {
-      lastError: String(error.message).slice(0, 500),
+      // A code and a fixed text only: an error's message can quote a value (D9).
+      lastError: storedJobError(error),
       ...(isLastAttempt
         ? { status: 'dead', finishedAt: new Date() }
         : { status: 'queued', runAt: new Date(Date.now() + backoffMs(job.attempts)) }),
@@ -112,7 +114,7 @@ export function startWorker(handlers, { schedule = [] } = {}) {
     { _id: workerId },
     { $set: { host: os.hostname(), pid: process.pid, startedAt, seenAt: new Date(), jobsRunning: active.size } },
     { upsert: true },
-  ).catch((err) => logger.warn({ err: err.message }, 'Could not record the worker heartbeat')); };
+  ).catch((err) => logger.warn({ err }, 'Could not record the worker heartbeat')); };
   const heart = setInterval(beat, HEARTBEAT_MS);
   heart.unref?.();
   beat();

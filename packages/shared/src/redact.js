@@ -52,4 +52,10 @@ function isFieldIncomplete(field, redactedPaths) {
   return redactedPaths.some((p) => p === field || p.startsWith(`${field}.`) || p.startsWith(`${field}[`));
 }
 
-module.exports = { redact, isProhibitedField, isFieldIncomplete };
+/** The paths redact() reports, in the "[]" grammar of stored-paths.js, without duplicates. */
+function redactedPaths(redacted) {
+  const { normalizePath } = require('./stored-paths');
+  return [...new Set((redacted || []).map((p) => normalizePath(p)).filter(Boolean))];
+}
+
+module.exports = { redact, isProhibitedField, isFieldIncomplete, redactedPaths };

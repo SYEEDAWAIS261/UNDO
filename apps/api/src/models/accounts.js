@@ -150,6 +150,11 @@ export const Notification = define('Notification', {
   title: { type: String, required: true },
   body: String,
   link: String,
+  /**
+   * The record the notification is about. Its title and body are written without the record's
+   * label and the label is added when it is read, so a label that becomes private is hidden.
+   */
+  subject: { _id: false, resource: String, resourceId: String },
   readAt: Date,
   isDemo: { type: Boolean, default: false },
 }, { indexes: [[{ user: 1, createdAt: -1 }], [{ user: 1, readAt: 1 }], [{ createdAt: 1 }, { expireAfterSeconds: 180 * 86400 }]] });

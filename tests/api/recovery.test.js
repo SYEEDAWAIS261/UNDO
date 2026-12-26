@@ -215,7 +215,10 @@ describe('conflicts', () => {
     const doc = await products.create(laptop(), admin);
     await outbox.flush();
     const { event } = await undo.captureUpdate({ ...key(doc), before: { price: -5 }, after: { price: 85000 }, status: 'COMMITTED' });
-    expect(await restore({ eventId: event.id })).toMatchObject({ status: 'FAILED', error: { code: 'HANDLER_FAILED' } });
+    // A validation failure is reported by its code, never by the validator's message, which quotes values.
+    const refused = await restore({ eventId: event.id });
+    expect(refused).toMatchObject({ status: 'FAILED', error: { code: 'VALIDATION_FAILED' } });
+    expect(JSON.stringify([refused.error, refused.timeline])).not.toContain('-5');
     expect((await Product.findById(doc._id)).price).toBe(85000);
     undo.registerHandler('product', sdk.createMongooseHandler({ model: Product, protectedFields: ['stock'] }));
     await products.update(doc._id, { stock: 1 }, admin);
@@ -385,6 +388,23 @@ describe('webhook delivery', () => {
       const result = await finished(await approve(event));
       expect(result).toMatchObject({ status: 'FAILED', error: { code: 'DELIVERY_FAILED' } });
       expect(result.error.message).toMatch(/not signed correctly/);
+    } finally { server.close(); }
+  });
+
+  it('keeps no text of a signed answer that is not JSON (D9)', async () => {
+    const { event, secret } = await setup();
+    try {
+      behaviour = (req, res) => {
+        const body = 'S3CR3T-WEBHOOK-0101 is not JSON';
+        const deliveryId = req.headers['x-undo-delivery'];
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        res.set({ 'x-undo-timestamp': timestamp, 'x-undo-signature': shared.signWebhookResponse({ secret, deliveryId, timestamp, body }), 'content-type': 'application/json' }).send(body);
+      };
+      const id = await approve(event);
+      const result = await finished(id);
+      expect(result).toMatchObject({ status: 'FAILED', error: { code: 'DELIVERY_FAILED' } });
+      const log = (await account.get(`/projects/${project.id}/webhook/deliveries`).expect(200)).text;
+      expect(JSON.stringify(result) + log).not.toContain('S3CR3T');
     } finally { server.close(); }
   });
 });

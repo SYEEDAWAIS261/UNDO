@@ -14,7 +14,7 @@ Until a name is chosen and its scope is ours:
 
 ## Version
 
-`src/version.js` is the only place the version is written (`1.0.0-rc.1` now). The package gets it at build time, every request sends it in the `User-Agent` header (`undo-sdk-node/<version> node/<node version>`, the same first part as before), and the release workflow refuses a tag that differs from it. The workspace packages keep their internal version `1.0.0`; they are never published.
+`src/version.js` is the only place the version is written (`1.0.0-rc.2` now). The package gets it at build time, every request sends it in the `User-Agent` header (`undo-sdk-node/<version> node/<node version>`, the same first part as before), and the release workflow refuses a tag that differs from it. The workspace packages keep their internal version `1.0.0`; they are never published.
 
 A pre-release (a version with `-`) is published under the npm tag `next`, so `npm install <name>` keeps installing the newest final version.
 
@@ -35,3 +35,10 @@ Tests: `tests/api/sdk-release.test.js` installs the tarball into an empty projec
 3. In GitHub, create the environment `npm-release` with required reviewers, and allow only tags `sdk-v*` to deploy to it. Set the repository variable `SDK_PACKAGE_NAME`.
 4. Change the package name in the documentation (`apps/docs/sdk/05-sdk-installation.md`, the adapter guide, the examples) from the local-build wording to `npm install <name>`.
 5. Push a tag `sdk-v<version>` on a commit of the default branch. The workflow builds, runs the tests, checks the package, installs it on every Node version, then waits for approval and publishes that exact file (its SHA-256 is checked before publishing).
+
+## Upgrading to 1.0.0-rc.2
+
+- History records stored data only: Mongoose virtuals, getters and `toObject` transforms are ignored. A schema whose transform hid fields now shows them to UNDO unless they are excluded (a warning is logged once).
+- Calculated fields in older history are skipped during a restore and reported (`skippedFields`); `excludeFields` now also applies to restore results, with private checks where evidence was removed.
+- Results and log lines carry codes and correlation IDs, never error messages. Use `onRestoreError` for full errors inside your application.
+- **Upgrade the UNDO server first.** With an older server the SDK refuses, before writing, restores that would need a skip or private checks. See the guide Restore handlers, section Compatibility.

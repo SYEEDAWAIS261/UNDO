@@ -11,7 +11,7 @@ The SDK is not on the npm registry yet. Build the release package, one file with
 npm run release:sdk -- --name @undo/sdk
 
 # In your application
-npm install /path/to/UNDO/dist/sdk-release/undo-sdk-1.0.0-rc.1.tgz
+npm install /path/to/UNDO/dist/sdk-release/undo-sdk-1.0.0-rc.2.tgz
 ```
 
 The build checks the package before it writes it: only the SDK's own files, no secrets, no dependencies, no install scripts, and both `require` and `import` load it. Keep the `.tgz` file with your application (for example in `vendor/`) so every install uses the same one.
@@ -28,7 +28,7 @@ const { Undo } = require('@undo/sdk');
 import { Undo } from '@undo/sdk';
 ```
 
-Both give the same objects. `version` holds the SDK's version, and every request carries it in the `User-Agent` header (`undo-sdk-node/1.0.0-rc.1 node/22.12.0`), which helps when you contact support.
+Both give the same objects. `version` holds the SDK's version, and every request carries it in the `User-Agent` header (`undo-sdk-node/1.0.0-rc.2 node/22.12.0`), which helps when you contact support.
 
 ## Create a client
 

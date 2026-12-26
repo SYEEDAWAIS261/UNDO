@@ -77,6 +77,20 @@ async function assertKeyMayApprove(project, scopes, auth) {
   }
 }
 
+/**
+ * Sets excludedFields and, in the same atomic update, adds every entry it had until now to
+ * historicalExcludedFields. The expressions of one $set stage read the document as it was before
+ * the stage, so concurrent updates cannot lose an entry, and nothing else ever writes that list.
+ */
+export function replaceExcludedFields(projectId, excludedFields) {
+  return Project.collection.updateOne({ _id: projectId }, [{
+    $set: {
+      'settings.historicalExcludedFields': { $setUnion: [{ $ifNull: ['$settings.historicalExcludedFields', []] }, { $ifNull: ['$settings.excludedFields', []] }] },
+      'settings.excludedFields': { $literal: excludedFields },
+    },
+  }]);
+}
+
 export async function updateProject(project, input, { auth, req }) {
   if (input.retentionDays !== undefined) {
     const plan = await organizationPlan(project.organization);
@@ -87,10 +101,15 @@ export async function updateProject(project, input, { auth, req }) {
   if (stepUpNeededFor(project, input)) await requireFreshStepUp(auth, { noTwoFactor: settingNeedsTwoFactor });
 
   for (const key of ['name', 'description', 'environment', 'integrationType']) if (input[key] !== undefined) project[key] = input[key];
-  for (const key of ['retentionDays', 'excludedFields']) if (input[key] !== undefined) project.settings[key] = input[key];
+  if (input.retentionDays !== undefined) project.settings.retentionDays = input.retentionDays;
   for (const key of ['approval', 'allowApiApproval', 'requireStepUpForApproval']) if (input[key] !== undefined) project.settings.recovery[key] = input[key];
   await project.save();
-  if (input.excludedFields) await enqueue('privacy.scrub', { project: String(project._id) });
+  if (input.excludedFields !== undefined) {
+    await replaceExcludedFields(project._id, input.excludedFields);
+    const fresh = await Project.findById(project._id).select('settings.excludedFields').lean();
+    project.settings.excludedFields = fresh.settings.excludedFields;
+    await enqueue('privacy.scrub', { project: String(project._id) });
+  }
   await audit({ action: 'project.updated', auth, project: project._id, target: project.publicId, details: { changed: Object.keys(input) }, req });
   return project;
 }

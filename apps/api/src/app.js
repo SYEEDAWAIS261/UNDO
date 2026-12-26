@@ -14,6 +14,7 @@ import { mountRoutes } from './utils/route.js';
 import { AppError } from './utils/errors.js';
 import { overloadGuard } from './middleware/overload.js';
 import { buildOpenApi } from './openapi/document.js';
+import { logSafe } from './utils/safe-error.js';
 import { routes } from './routes/index.js';
 
 /** Signatures cover the exact bytes received, so they are kept next to the parsed body. */
@@ -39,6 +40,7 @@ export function createApp() {
       // Query strings can hold record identifiers, so only the path is logged.
       req: (req) => ({ id: req.id, method: req.method, path: req.url.split('?')[0] }),
       res: (res) => ({ status: res.statusCode }),
+      err: logSafe,
     },
   }));
 

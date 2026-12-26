@@ -46,7 +46,7 @@ export default function RecoveryCenter() {
                 { label: 'Project', render: (r) => r.projectName },
                 { label: 'Requested by', render: (r) => <>{r.requestedBy}{r.isDemo && <span className="sub"><DemoChip /></span>}</> },
                 { label: 'When', render: (r) => <Time value={r.createdAt} /> },
-                { label: 'Status', render: (r) => <Status type="recovery" value={r.status} /> },
+                { label: 'Status', render: (r) => <><Status type="recovery" value={r.status} />{r.skippedFields?.length > 0 && <span className="sub">{r.skippedFields.length} skipped: not a complete restore</span>}</> },
               ]} />
               <Pager meta={meta} onPage={(page) => set({ page })} />
             </>

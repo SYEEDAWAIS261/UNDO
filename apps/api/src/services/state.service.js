@@ -2,6 +2,7 @@ import shared from '@undo/shared';
 import { Event, ResourceState } from '../models/index.js';
 import { decodePayload, encodePayload } from '../utils/payload.js';
 import { AppError, notFound } from '../utils/errors.js';
+import { lockIfOverLimit, markPrivate } from './history-view.js';
 
 const { applyChanges, revertChanges, diff, hasPath, getPath, isEqual, isPlainObject } = shared;
 const MAX_REPLAY = 5000;
@@ -125,19 +126,30 @@ export async function applyToState(event, payload, session) {
       deleted: next.deleted,
       lastEventAt: current?.lastEventAt > event.occurredAt ? current.lastEventAt : event.occurredAt,
       redactedFields: [...new Set([...(event.operation === 'CREATE' ? [] : current?.redactedFields || []), ...(event.redactedFields || [])])].slice(0, 500),
-      ...(event.resourceLabel ? { resourceLabel: event.resourceLabel } : {}),
+      // The label keeps its origin, so a label of known origin is not treated as unknown later.
+      ...(event.resourceLabel ? { resourceLabel: event.resourceLabel, resourceLabelField: event.resourceLabelField || null } : {}),
     };
+    // New private paths are added to a list that is never shortened, and flags are only ever set.
+    const marks = markPrivate(event.redactedFields, { labelField: event.resourceLabelField });
     if (!current) {
       try {
-        await ResourceState.create([{ ...stateKey(event), ...fields, version: 1 }], { session });
+        await ResourceState.create([{ ...stateKey(event), ...fields, ...(marks ? { privatePaths: marks.$addToSet.privatePaths.$each, ...marks.$set } : {}), version: 1 }], { session });
+        if (marks) await lockIfOverLimit(stateKey(event), session);
         return { version: 1 };
       } catch (error) {
         // Inside a transaction a duplicate key aborts everything; commitEvent retries the whole.
         if (error.code !== 11000 || session) throw error;
       }
     } else {
-      const updated = await ResourceState.updateOne({ _id: current._id, version: current.version }, { $set: fields, $inc: { version: 1 } }, { session });
-      if (updated.modifiedCount) return { version: current.version + 1, effect, late };
+      const updated = await ResourceState.updateOne(
+        { _id: current._id, version: current.version },
+        { $set: { ...fields, ...(marks?.$set || {}) }, $inc: { version: 1 }, ...(marks ? { $addToSet: marks.$addToSet } : {}) },
+        { session },
+      );
+      if (updated.modifiedCount) {
+        if (marks) await lockIfOverLimit(stateKey(event), session);
+        return { version: current.version + 1, effect, late };
+      }
     }
   }
   throw new AppError(409, 'CONCURRENT_UPDATE', 'This record is being changed too quickly. Try again');
@@ -151,7 +163,7 @@ export async function saveBaseline(event, before) {
   await ResourceState.updateOne(stateKey(event), {
     $setOnInsert: {
       state: encodePayload(before), version: 0, deleted: false,
-      redactedFields: event.redactedFields || [], resourceLabel: event.resourceLabel, lastEventAt: event.occurredAt,
+      redactedFields: event.redactedFields || [], resourceLabel: event.resourceLabel, resourceLabelField: event.resourceLabelField || null, lastEventAt: event.occurredAt,
     },
   }, { upsert: true });
 }

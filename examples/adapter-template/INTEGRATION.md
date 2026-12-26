@@ -39,12 +39,14 @@ grep -rnE "\.(save|create|insertMany|updateOne|updateMany|findByIdAndUpdate|find
 
 Also run `npm audit` in the application. In December 2026 it reports critical advisories for the MongoDB driver that comes with Mongoose 6, 7 and 8, with Mongoose 9 as the fix. They concern the application with or without UNDO, but plan the upgrade.
 
+**Stored data only.** UNDO records what is in the database, never what a view or serializer shows. The SDK ignores Mongoose virtuals, getters and `toObject` transforms. If a transform hides fields today, exclude them. Do not choose a private field as the label (`labelField`). Every adapter, for any platform, must follow the same rule (see the guide Restore handlers, Connector contract).
+
 ## 2. Install the SDK
 
-It is not on the npm registry yet. In the UNDO folder, run `npm run release:sdk -- --name @undo/sdk`. Copy the one file it writes, `dist/sdk-release/undo-sdk-1.0.0-rc.1.tgz`, into the backend, for example into `vendor/`, and commit it:
+It is not on the npm registry yet. In the UNDO folder, run `npm run release:sdk -- --name @undo/sdk`. Copy the one file it writes, `dist/sdk-release/undo-sdk-1.0.0-rc.2.tgz`, into the backend, for example into `vendor/`, and commit it:
 
 ```bash
-npm install ./vendor/undo-sdk-1.0.0-rc.1.tgz
+npm install ./vendor/undo-sdk-1.0.0-rc.2.tgz
 ```
 
 It replaces the three files of earlier builds (`undo-shared`, `undo-integration-core`, `undo-sdk`): remove those with `npm uninstall @undo/shared @undo/integration-core` and delete them from `vendor/`.

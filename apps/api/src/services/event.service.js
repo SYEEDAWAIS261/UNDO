@@ -8,6 +8,9 @@ import { AppError, badRequest, conflict, notFound } from '../utils/errors.js';
 import { applyToState, findDrift, getState, saveBaseline, stateAtVersion } from './state.service.js';
 import { assertEventQuota, recordEvents } from './usage.service.js';
 import { markSeen } from './connection.service.js';
+import {
+  isFieldPrivate, isPrivacyUnavailable, labelSearchFilter, loadPrivacy, loadPrivacyMany, maskChange, maskLabel, maskState,
+} from './history-view.js';
 
 const { canonicalJson, diff, isSafePath, redact, serialize, SerializationError } = shared;
 const MAX_CHANGED_FIELDS = 500;
@@ -53,6 +56,21 @@ function prepare(project, input) {
   return { before, after, payload, changedFields, redactedFields: [...redactedFields].slice(0, 500) };
 }
 
+/**
+ * The label to store and the field it comes from. A label from a field the project excludes now or
+ * excluded before, or that is always removed (a password, a token), is not stored at all. A label
+ * taken over from the record's state keeps that state's origin, which may be unknown.
+ */
+function labelOf(project, input, known) {
+  if (!input.resourceLabel) return known?.resourceLabel ? { resourceLabel: known.resourceLabel, ...(known.resourceLabelField ? { resourceLabelField: known.resourceLabelField } : {}) } : {};
+  const field = input.resourceLabelField;
+  if (field) {
+    const entries = [...new Set([...(project.settings.excludedFields || []), ...(project.settings.historicalExcludedFields || [])])];
+    if (isFieldPrivate(field, { recordPaths: [], entries, locked: false }) || field.split('.').some((part) => shared.isProhibitedField(part))) return {};
+  }
+  return { resourceLabel: input.resourceLabel, ...(field ? { resourceLabelField: field } : {}) };
+}
+
 async function storeEvent(project, input, req) {
   const { before, payload, changedFields, redactedFields } = prepare(project, input);
   if (input.operation.endsWith('UPDATE') && !changedFields.length) return { skipped: true, reason: 'NO_CHANGES', redactedFields };
@@ -62,8 +80,9 @@ async function storeEvent(project, input, req) {
   const payloadHash = shared.sha256Hex(canonicalJson({ ...key, project: project.publicId, operation: input.operation, payload }));
 
   const known = await getState(key);
+  const label = labelOf(project, input, known);
   if (before && !isDelete(input.operation)) {
-    if (!known) await saveBaseline({ ...key, redactedFields, resourceLabel: input.resourceLabel, occurredAt: input.occurredAt || new Date() }, before);
+    if (!known) await saveBaseline({ ...key, redactedFields, ...label, occurredAt: input.occurredAt || new Date() }, before);
     else {
       const drift = findDrift(known.state, before);
       if (drift.length) payload.drift = drift;
@@ -76,7 +95,7 @@ async function storeEvent(project, input, req) {
     event = await Event.create({
       ...key,
       operation: input.operation,
-      resourceLabel: input.resourceLabel || known?.resourceLabel,
+      ...label,
       payload: stored, payloadHash, sizeBytes: stored.data.length,
       changedFields, redactedFields,
       actor: input.actor, metadata,
@@ -219,7 +238,11 @@ function decodeCursor(cursor) {
   return { at: new Date(Number(match[1])), id: match[2] };
 }
 
-export function buildEventFilter(projectIds, q) {
+/**
+ * `labelCondition` replaces the plain label match: labelSearchFilter() keeps hidden labels out of
+ * search, totals included. Without one (null), labels are not searched at all.
+ */
+export function buildEventFilter(projectIds, q, labelCondition = null) {
   const filter = { project: projectIds.length === 1 ? projectIds[0] : { $in: projectIds } };
   const and = [];
   if (q.resource) filter.resource = q.resource;
@@ -233,7 +256,7 @@ export function buildEventFilter(projectIds, q) {
   if (q.q) {
     const contains = new RegExp(escapeRegex(q.q), 'i');
     const starts = new RegExp(`^${escapeRegex(q.q)}`);
-    and.push({ $or: [{ publicId: q.q }, { resourceId: starts }, { resourceLabel: contains }, { 'actor.name': contains }, { 'actor.id': starts }, { changedFields: starts }, { recoveryId: q.q }] });
+    and.push({ $or: [{ publicId: q.q }, { resourceId: starts }, ...(labelCondition ? [labelCondition] : []), { 'actor.name': contains }, { 'actor.id': starts }, { changedFields: starts }, { recoveryId: q.q }] });
   }
   if (and.length) filter.$and = and;
   return filter;
@@ -241,8 +264,14 @@ export function buildEventFilter(projectIds, q) {
 
 const COUNT_CAP = 10_000;
 
+/** The label part of a search, or null when labels cannot be searched safely right now. */
+export async function labelConditionFor(projectIds, q) {
+  if (!q.q) return null;
+  return labelSearchFilter(projectIds, new RegExp(escapeRegex(q.q), 'i'));
+}
+
 export async function listEvents(scope, q) {
-  const filter = buildEventFilter(scope.ids, q);
+  const filter = buildEventFilter(scope.ids, q, await labelConditionFor(scope.ids, q));
   const direction = q.sort === 'asc' ? 1 : -1;
   const page = { ...filter };
   if (q.cursor) {
@@ -255,9 +284,15 @@ export async function listEvents(scope, q) {
     Event.countDocuments(filter, { limit: COUNT_CAP }),
   ]);
   const items = rows.slice(0, q.limit);
+  // Without a complete privacy answer only safe metadata is returned: no values, labels or metadata.
+  let privacy = null;
+  try { privacy = await loadPrivacyMany(items); } catch (error) { if (!isPrivacyUnavailable(error)) throw error; }
   return {
-    items: items.map((e) => serializeEvent(e, scope.byId.get(String(e.project))?.project, { detail: q.include === 'changes' })),
-    meta: { limit: q.limit, total, totalIsCapped: total === COUNT_CAP, nextCursor: rows.length > q.limit ? encodeCursor(items.at(-1)) : null },
+    items: items.map((e) => serializeEvent(e, scope.byId.get(String(e.project))?.project, { detail: q.include === 'changes', privacy: privacy ? privacy.get(e) : null })),
+    meta: {
+      limit: q.limit, total, totalIsCapped: total === COUNT_CAP, nextCursor: rows.length > q.limit ? encodeCursor(items.at(-1)) : null,
+      ...(privacy ? {} : { privacyDegraded: true }),
+    },
   };
 }
 
@@ -271,13 +306,21 @@ export function eventChanges(event) {
     : Object.entries(payload.snapshot).map(([field, after]) => ({ field, after }));
 }
 
-export function serializeEvent(e, project, { detail = false } = {}) {
-  const payload = detail ? decodePayload(e.payload) : null;
+/**
+ * An event as the API shows it.
+ *   privacy  the record's privacy (history-view.js). null: it could not be checked, so only safe
+ *            metadata is returned. undefined is treated like null.
+ *   own      the caller recorded this event a moment ago (capture responses): its label is its own.
+ */
+export function serializeEvent(e, project, { detail = false, privacy = null, own = false } = {}) {
+  const safe = Boolean(privacy) || own;
+  const payload = detail && safe ? decodePayload(e.payload) : null;
+  const label = own ? e.resourceLabel || null : maskLabel(e.resourceLabel, privacy, e.resourceLabelField);
   return {
     id: e.publicId,
     projectId: project?.publicId,
     projectName: project?.name,
-    resource: e.resource, resourceId: e.resourceId, resourceLabel: e.resourceLabel || null,
+    resource: e.resource, resourceId: e.resourceId, resourceLabel: label, ...(!label && e.resourceLabel ? { labelHidden: true } : {}),
     operation: e.operation, status: e.status, statusReason: e.statusReason || null,
     version: e.version ?? null,
     confirmedLate: e.confirmedLate || false,
@@ -287,14 +330,19 @@ export function serializeEvent(e, project, { detail = false } = {}) {
     requestId: e.requestId || null, idempotencyKey: e.idempotencyKey || null, bulkId: e.bulkId || null,
     source: e.source, recoveryId: e.recoveryId || null, sizeBytes: e.sizeBytes,
     occurredAt: e.occurredAt, committedAt: e.committedAt || null, createdAt: e.createdAt,
-    ...(detail ? {
-      changes: eventChanges(e), drift: payload.drift || [], metadata: e.metadata ? JSON.parse(e.metadata) : null,
+    ...(detail && safe ? {
+      changes: own ? eventChanges(e) : eventChanges(e).map((c) => maskChange(c, privacy)),
+      drift: own ? payload.drift || [] : (payload.drift || []).map((c) => maskChange(c, privacy)),
+      metadata: e.metadata ? (own ? JSON.parse(e.metadata) : shared.redact(JSON.parse(e.metadata), privacy.entries).value) : null,
     } : {}),
+    ...(detail && !safe ? { changes: [], drift: [], metadata: null, privacyDegraded: true } : {}),
+    ...(privacy?.locked ? { privacyLocked: true } : {}),
   };
 }
 
 export async function resourceHistory(project, { resource, resourceId }, q) {
   const key = { project: project._id, resource, resourceId };
+  const privacy = await loadPrivacy(project, key); // a record's history is not shown unchecked
   const state = await getState(key);
   const { items, meta } = await listEvents(
     { ids: [project._id], byId: new Map([[String(project._id), { project }]]) },
@@ -306,8 +354,8 @@ export async function resourceHistory(project, { resource, resourceId }, q) {
     meta: {
       ...meta,
       record: state && {
-        resource, resourceId, label: state.resourceLabel || null, currentVersion: state.version, deleted: state.deleted,
-        state: state.state, redactedFields: state.redactedFields,
+        resource, resourceId, label: maskLabel(state.resourceLabel, privacy, null), currentVersion: state.version, deleted: state.deleted,
+        state: maskState(state.state, privacy), redactedFields: state.redactedFields, ...(privacy.locked ? { privacyLocked: true } : {}),
       },
     },
   };
@@ -315,6 +363,7 @@ export async function resourceHistory(project, { resource, resourceId }, q) {
 
 export async function compareVersions(project, { resource, resourceId }, { from, to }) {
   const key = { project: project._id, resource, resourceId };
+  const privacy = await loadPrivacy(project, key);
   const left = await stateAtVersion(key, from);
   const toVersion = to ?? left.current.version;
   const right = await stateAtVersion(key, toVersion);
@@ -322,19 +371,43 @@ export async function compareVersions(project, { resource, resourceId }, { from,
   return {
     resource, resourceId, from, to: toVersion, currentVersion: left.current.version,
     fromExists: exists(left), toExists: exists(right),
-    changes: diff(exists(left) ? left.state : {}, exists(right) ? right.state : {}),
+    changes: diff(exists(left) ? maskState(left.state, privacy) : {}, exists(right) ? maskState(right.state, privacy) : {}),
+    ...(privacy.locked ? { privacyLocked: true } : {}),
   };
 }
 
 /** Before, after and current value for every field this event touched. */
 export async function compareEvent(event, project) {
+  const privacy = await loadPrivacy(project, event);
   const state = await getState(event);
   return {
-    event: serializeEvent(event, project, { detail: true }),
+    event: serializeEvent(event, project, { detail: true, privacy }),
     currentVersion: state?.version ?? null,
     currentlyDeleted: state?.deleted ?? false,
-    fields: eventChanges(event).map((c) => ({
+    fields: eventChanges(event).map((c) => maskChange({
       ...c, ...(state && !state.deleted && shared.hasPath(state.state, c.field) ? { current: shared.getPath(state.state, c.field) } : {}),
-    })),
+    }, privacy)),
+  };
+}
+
+/** A settled event as a person sees it: the label masked, hidden when privacy cannot be checked. */
+export async function settledView(event, project) {
+  let privacy = null;
+  try { privacy = await loadPrivacy(project, event); } catch (error) { if (!isPrivacyUnavailable(error)) throw error; }
+  return serializeEvent(event, project, { detail: false, privacy });
+}
+
+/** One event in full, for GET /events/:id. Throws when privacy cannot be checked. */
+export async function eventDetail(event, project) {
+  return serializeEvent(event, project, { detail: true, privacy: await loadPrivacy(project, event) });
+}
+
+/** The events of an incident: masked, or safe metadata alone when privacy cannot be checked. */
+export async function incidentEventsView(records, project) {
+  let privacy = null;
+  try { privacy = await loadPrivacyMany(records.map((r) => r.event)); } catch (error) { if (!isPrivacyUnavailable(error)) throw error; }
+  return {
+    events: records.map(({ event, changes }) => ({ ...serializeEvent(event, project, { detail: true, privacy: privacy ? privacy.get(event) : null }), changesInIncident: changes })),
+    ...(privacy ? {} : { privacyDegraded: true }),
   };
 }

@@ -2,8 +2,12 @@
  * The past is blue: pass `past` for every value that comes from history. Values arrive as JSON
  * data and are rendered as text only.
  */
-export function Value({ value, exists = true, past = false }) {
+export function Value({ value, exists = true, past = false, hidden = false, partlyHidden = false }) {
+  // Private in this record's history: hidden when read. The stored history is not changed. Whether
+  // a hidden side was set is not shown either, so this comes before "Not set".
+  if (hidden) return <span className="value absent">Hidden: marked private</span>;
   if (!exists) return <span className="value absent">Not set</span>;
+  if (partlyHidden) return <><Value value={value} past={past} /><span className="sub">Part of this value is hidden: marked private</span></>;
   const className = `value ${past ? 'past' : ''}`;
   if (value === null) return <span className="value absent">null</span>;
   if (value === '') return <span className="value absent">Empty text</span>;
@@ -25,8 +29,10 @@ export function ChangeSummary({ event, max = 3 }) {
       {changes.slice(0, max).map((c) => (
         <div key={c.field} className="diff-line">
           <span>{c.field}</span>
-          <span className="value past">{'before' in c ? short(c.before) : 'not set'}</span><span className="text-muted" aria-label="changed to">to</span>
-          <span className="value">{'after' in c ? short(c.after) : 'removed'}</span>
+          {c.hidden ? <span className="value absent">Hidden: marked private</span> : <>
+            <span className="value past">{'before' in c ? short(c.before) : 'not set'}</span><span className="text-muted" aria-label="changed to">to</span>
+            <span className="value">{'after' in c ? short(c.after) : 'removed'}</span>
+          </>}
         </div>
       ))}
       {changes.length > max && <span className="sub">and {changes.length - max} more</span>}
@@ -44,9 +50,10 @@ export function ChangeTable({ changes, beforeLabel = 'Before', afterLabel = 'Aft
           {changes.map((c) => (
             <tr key={c.field}>
               <th scope="row">{c.field}</th>
-              <td data-label={beforeLabel}><Value past exists={'before' in c} value={c.before} /></td>
-              <td data-label={afterLabel}><Value past={showCurrent} exists={'after' in c} value={c.after} /></td>
-              {showCurrent && <td data-label="Now"><Value exists={'current' in c} value={c.current} /></td>}
+              {/* A hidden change carries no sides at all: each one shows as hidden, never as "not set". */}
+              <td data-label={beforeLabel}><Value past exists={'before' in c} value={c.before} hidden={c.hidden} partlyHidden={!c.hidden && c.partlyHidden} /></td>
+              <td data-label={afterLabel}><Value past={showCurrent} exists={'after' in c} value={c.after} hidden={c.hidden} partlyHidden={!c.hidden && c.partlyHidden} /></td>
+              {showCurrent && <td data-label="Now"><Value exists={'current' in c} value={c.current} hidden={c.hidden} partlyHidden={!c.hidden && c.partlyHidden} /></td>}
             </tr>
           ))}
         </tbody>

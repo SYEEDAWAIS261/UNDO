@@ -150,7 +150,12 @@ test('adds a rule, detects a bulk mistake and restores every price together', as
   await expect(page.getByText('Payments are not active.')).toBeVisible();
   await page.getByRole('button', { name: 'Switch to Pro' }).click();
   await page.getByRole('button', { name: 'Switch plan' }).click();
-  await expect(page.getByRole('button', { name: 'Current plan' })).toBeVisible();
+  // The Free card shows "Current plan" from the start, so wait for the switch itself: the
+  // confirmation comes only after the server changed the plan, and Pro is no longer offered.
+  await expect(page.getByText('The plan was changed. No payment was taken')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Switch to Pro' })).toHaveCount(0);
+  const proCard = page.locator('.plan').filter({ has: page.getByRole('heading', { name: 'Pro', exact: true }) });
+  await expect(proCard.getByRole('button', { name: 'Current plan' })).toBeVisible();
 
   await page.goto(`/app/projects/${keys.UNDO_PROJECT_ID}/rules`);
   await page.getByRole('button', { name: 'New rule' }).click();
@@ -160,6 +165,8 @@ test('adds a rule, detects a bulk mistake and restores every price together', as
   await page.getByLabel('More than').fill('5');
   await page.getByRole('button', { name: 'Save rule' }).click();
   await expect(page.getByText('More than 5 records with a changed "price" within 1 minute')).toBeVisible();
+  // The third rule exists beside the two that every project starts with (header row plus three).
+  await expect(page.getByRole('table', { name: 'Detection rules' }).getByRole('row')).toHaveCount(4);
 
   const before = Object.fromEntries((await shop('GET', '/products')).map((p) => [p._id, p.price]));
   await shop('POST', '/mistakes/price-import');

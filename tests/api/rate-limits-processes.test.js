@@ -49,8 +49,12 @@ async function startProcess({ db, store }) {
   return { origin, child };
 }
 
+// A process that has ended has an exit code, or a signal when it was killed. On Windows kill() always
+// ends the process at once, so there it ends with signalCode 'SIGTERM' and exitCode null.
+const ended = (child) => child.exitCode !== null || child.signalCode !== null;
+
 const stop = (child) => new Promise((resolve) => {
-  if (child.exitCode !== null) { resolve(); return; }
+  if (ended(child)) { resolve(); return; }
   child.once('exit', resolve);
   child.kill('SIGTERM');
   setTimeout(() => child.kill('SIGKILL'), 5000).unref();
@@ -86,6 +90,19 @@ afterAll(async () => {
   const connection = await mongoose.createConnection(process.env.TEST_MONGODB_URI).asPromise();
   for (const db of databases) await connection.useDb(db).dropDatabase();
   await connection.close();
+});
+
+describe('the clean-up of child processes', () => {
+  it('also finishes for a process that a signal ended, as every kill does on Windows', async () => {
+    const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    children.add(child);
+    await new Promise((r) => { setTimeout(r, 200); });
+    await stop(child);
+    expect(child.exitCode).toBeNull();
+    expect(child.signalCode).toBe('SIGTERM');
+    // A second stop, as afterAll makes for every process, must not wait for an exit that already happened.
+    await expect(Promise.race([stop(child).then(() => 'done'), new Promise((r) => { setTimeout(() => r('waiting'), 2000); })])).resolves.toBe('done');
+  });
 });
 
 describe('two API processes', () => {

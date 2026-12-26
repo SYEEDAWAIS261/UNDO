@@ -60,6 +60,17 @@ async function call(method, path, payload) {
 }
 ```
 
+## What hiding does not do
+
+Excluded and private fields are hidden in every history view and never restored, even after you remove them from the settings. That is not erasure:
+
+- Events stored before a field was excluded still contain its values. So do retention archives (`ARCHIVE_DIR`) and database backups.
+- Emails already sent cannot be taken back. Notifications and emails never contain record labels for this reason.
+- Anyone with direct access to the database, an archive or a backup can read those values. Protect them like the history itself.
+- Error texts that older versions stored (job errors, restore errors and timeline notes, failed email attempts) stay in the database until they expire or are removed. UNDO no longer shows them: it shows a code and a fixed sentence instead. Current versions store and log only codes, error classes and fixed sentences.
+
+Removing values from stored history, archives and backups ("secure erasure") is not available. It would need its own design, because history is never edited.
+
 ## UNDO's side
 
 - The project is taken from the key. A project ID sent by the caller never gives access.

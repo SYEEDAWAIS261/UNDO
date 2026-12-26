@@ -6,6 +6,7 @@ import { pipeline } from 'node:stream/promises';
 import { createGzip } from 'node:zlib';
 import mongoose from 'mongoose';
 import shared from '@undo/shared';
+import { isFieldPrivate, labelMatchesPrivateValue, lockIfOverLimit, markPrivate } from '../services/history-view.js';
 import * as models from '../models/index.js';
 import { env } from '../config/env.js';
 import { logger } from '../config/logger.js';
@@ -52,16 +53,38 @@ async function sweepDetection() {
   }
 }
 
-/** Removes newly excluded fields from the stored current state of every record of a project. */
+/**
+ * Removes newly excluded fields from the stored current state of every record of a project, and
+ * hides the labels that show a value of a field the project excludes or ever excluded.
+ * While this job is queued or running, labels of unknown origin are hidden and label search is
+ * off (history-view.js), so nothing shows before it finishes.
+ */
 async function scrubExcluded({ project: id }) {
   const project = await models.Project.findById(id).lean();
   if (!project) return;
+  const entries = [...new Set([...(project.settings.excludedFields || []), ...(project.settings.historicalExcludedFields || [])])];
   for await (const doc of models.ResourceState.find({ project: id }).lean().cursor()) {
     const { value, redacted } = shared.redact(decodePayload(doc.state), project.settings.excludedFields);
     if (redacted.length) {
       // The version in the filter protects a change confirmed at the same moment. The job queued
       // by the next settings change, or the next confirmed change, cleans such a record.
       await models.ResourceState.updateOne({ _id: doc._id, version: doc.version }, { $set: { state: encodePayload(value) }, $addToSet: { redactedFields: { $each: redacted } } });
+      // The record held private data, whatever happens to the state above. Marked without a
+      // version check, so labels of unknown origin stay hidden even when every event has expired.
+      const marks = markPrivate(redacted);
+      if (marks) {
+        await models.ResourceState.updateOne({ _id: doc._id }, marks);
+        await lockIfOverLimit({ project: doc.project, resource: doc.resource, resourceId: doc.resourceId });
+      }
+    }
+    if (doc.labelHidden || !entries.length) continue;
+    const key = { project: doc.project, resource: doc.resource, resourceId: doc.resourceId };
+    const labelled = await models.Event.find({ ...key, resourceLabel: { $exists: true } }).select('resourceLabel resourceLabelField').lean();
+    const privacy = { recordPaths: [], entries, locked: false };
+    const fromField = labelled.some((e) => e.resourceLabelField && isFieldPrivate(e.resourceLabelField, privacy));
+    const unknown = labelled.filter((e) => !e.resourceLabelField).map((e) => e.resourceLabel);
+    if (fromField || (unknown.length && await labelMatchesPrivateValue(key, unknown, privacy))) {
+      await models.ResourceState.updateOne({ _id: doc._id }, { $set: { labelHidden: true } });
     }
   }
 }

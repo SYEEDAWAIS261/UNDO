@@ -31,3 +31,7 @@ await undo.track({
 MongoDB helpers: `createMongooseTracker`, `createMongooseHandler`, `createMongoOutbox`, `createMongoLedger`.
 
 The guides are in `apps/docs` and in the web app under **Documentation**.
+
+## Privacy and stored data
+
+The SDK records and restores stored data only, removes `excludeFields` from everything it sends (restore results included), and sends codes instead of error messages. See the guides Field-level tracking and Restore handlers.

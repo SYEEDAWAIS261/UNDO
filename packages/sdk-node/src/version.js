@@ -4,7 +4,7 @@
  * The SDK's release version: the only place it is written. The release build stamps it into the
  * package, and the release workflow refuses a tag that does not match it.
  */
-const SDK_VERSION = '1.0.0-rc.1';
+const SDK_VERSION = '1.0.0-rc.2';
 
 /**
  * Sent with every request. The first part keeps the form "undo-sdk-node/<version>" that earlier SDKs

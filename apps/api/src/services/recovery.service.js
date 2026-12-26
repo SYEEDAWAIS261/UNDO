@@ -10,12 +10,16 @@ import { can, projectOwnerIds } from './access.service.js';
 import { commitEvent } from './event.service.js';
 import { notify } from './notification.service.js';
 import { describeDestination, planRecovery } from './recovery-plan.service.js';
+import {
+  isFieldPrivate, loadPrivacy, loadPrivacyMany, maskLabel, maskValue, privatePathsFor, isPrivacyUnavailable,
+} from './history-view.js';
+import { isRefused, verifyApplied } from './restore-verification.js';
 import { assertPlanFeature } from './usage.service.js';
 import { getState, sameValue, valueAt } from './state.service.js';
 import { hasScope, insufficientScope } from './scope.service.js';
 import { requireFreshStepUp, stepUpFreshUntil } from './two-factor.service.js';
 
-const { canonicalJson, diff, isEqual } = shared;
+const { canonicalJson, isWithin, removeBelow, removePaths, redact, setPath } = shared;
 const APPROVAL_DAYS = 7;
 const PICKUP_HOURS = 24;
 const LEASE_MS = 60_000;
@@ -28,7 +32,40 @@ const personFrom = (auth) => (auth.type === 'user'
   ? { user: auth.user._id, name: auth.user.name }
   : { credential: auth.credential._id, name: `API key "${auth.credential.name}"` });
 const link = (r) => `/app/recovery/${r.publicId}`;
-const describe = (r) => `${r.resource} ${r.resourceLabel || r.resourceId}`;
+// Notifications and emails name a record by type and identifier only, never by its label (D10):
+// a label can show a private value, and an email cannot be taken back.
+const describe = (r) => `${r.resource} ${r.resourceId}`;
+
+/** Fixed sentences for what applications report (D9). Their own text is never stored or shown. */
+const REPORTED = {
+  LIVE_VALUE_CHANGED: 'The live record no longer matches. Nothing was written',
+  CHANGED_DURING_RESTORE: 'The record changed while the restore was running. Nothing was written',
+  RECORD_MISSING: 'The record no longer exists in your application. Nothing was written',
+  RECORD_EXISTS: 'A record with this identifier already exists in your application. Nothing was written',
+  UNIQUE_CONFLICT: 'Another record already uses a unique value from this one. Nothing was written',
+  UNSUPPORTED_BY_INTEGRATION: 'Your application cannot restore this kind of record',
+  HANDLER_FAILED: 'Your application reported that the restore failed',
+  VALIDATION_FAILED: 'Your application refused a value: it did not pass the schema validation. Nothing was written',
+  CAST_FAILED: 'Your application could not convert a value to the type its schema expects. Nothing was written',
+  NOT_IN_SCHEMA: 'A field is not part of your application\'s current schema. Nothing was written',
+  PROTECTED_FIELD: 'A field is protected in your application and cannot be restored. Nothing was written',
+  CALCULATED_STORED: 'Your application calculates part of this value but also stores it, and restoring would change it. Nothing was written',
+  WOULD_ERASE_PRIVATE_DATA: 'Restoring would erase private data that UNDO cannot see. Nothing was written',
+  SKIP_NOT_SUPPORTED: 'This restore needs fields to be skipped, which this server cannot verify. Nothing was written',
+  PRIVACY_NEEDS_NEWER_SERVER: 'Your application keeps fields of this restore private and needs a newer UNDO server to verify them. Nothing was written',
+  NOTHING_RESTORED: 'Every requested field is calculated by your application, so nothing could be restored',
+  CHECK_UNAVAILABLE: 'Your application could not inspect the stored record to verify the restore',
+  UNSAFE_PATH: 'The restore contained an unsafe field path. Nothing was written',
+  NO_HANDLER: 'No restore handler is registered for this resource in your application',
+  RECREATE_UNSUPPORTED: 'Your application cannot recreate deleted records of this kind',
+  HANDLER_EXCEPTION: 'Your application\'s restore handler threw an error. Details are in your application only',
+};
+const WARNINGS = {
+  AFTER_RESTORE_FAILED: 'The value was restored, but your application\'s afterRestore step failed',
+  LEDGER_SAVE_FAILED: 'The value was restored, but your application could not save its restore ledger',
+};
+const reportedCode = (code, fallback) => (typeof code === 'string' && REPORTED[code] ? code : fallback);
+const CORRELATION = /^corr_[\w-]{6,40}$/;
 
 // ------------------------------------------------------------------ request
 
@@ -65,6 +102,7 @@ export async function createRequest({ auth, project, event, input, batchId, inci
       reason: input.reason, idempotencyKey: input.idempotencyKey, activeKey: activeKeyFor(event),
       requestedBy, expiresAt: new Date(Date.now() + APPROVAL_DAYS * 86400_000),
       timeline: [{ status: 'PENDING_APPROVAL', note: 'Requested', by: requestedBy.name }],
+      textVersion: TEXT_VERSION,
     });
   } catch (error) {
     if (error.code !== 11000) throw error;
@@ -91,13 +129,16 @@ async function notifyApprovers(project, request, auth) {
   await notify({
     users, project, type: 'recovery.requested', title: `Restore requested for ${describe(request)}`,
     body: `${request.requestedBy.name} asked to restore ${request.fields.length} field${request.fields.length === 1 ? '' : 's'} in ${project.name}.`,
-    link: link(request),
+    link: link(request), subject: { resource: request.resource, resourceId: request.resourceId },
   });
 }
 
 /** Requests a restore for many events at once, for example everything an incident deleted. */
 export async function createBatch({ auth, project, events, input, incident, req }) {
   await assertPlanFeature(project.organization, 'bulkRecovery', 'Bulk recovery');
+  // All or nothing about privacy: checked for every record first. If it fails later on, the
+  // requests already made in this batch are cancelled, so no partial batch is left behind.
+  await loadPrivacyMany(events);
   const batchId = publicId('batch');
   const requests = [];
   const skipped = [];
@@ -108,6 +149,13 @@ export async function createBatch({ auth, project, events, input, incident, req 
         input: { mode: event.operation.endsWith('DELETE') ? 'record' : 'fields', target: 'before', fields: input.fields?.filter((f) => event.changedFields.includes(f)), reason: input.reason },
       }));
     } catch (error) {
+      if (isPrivacyUnavailable(error)) {
+        await RecoveryRequest.updateMany({ batchId, status: 'PENDING_APPROVAL' }, {
+          $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '' },
+          $push: { timeline: { at: new Date(), status: 'CANCELLED', note: 'Cancelled: UNDO could not check which fields are private' } },
+        });
+        throw error;
+      }
       if (!(error instanceof AppError)) throw error;
       skipped.push({ eventId: event.publicId, resourceId: event.resourceId, code: error.code, message: error.message });
     }
@@ -165,6 +213,10 @@ export async function approveRequest({ auth, project, request, role, req, asOf =
     await requireFreshStepUp(auth, { asOf, noTwoFactor: approverNeedsTwoFactor });
   }
 
+  // A field may have become private since the request was made: it is never sent then.
+  const privateNow = await privacyRefusal(request, project);
+  if (privateNow) return finish(request, project, { status: 'FAILED', error: privateNow });
+
   const { changes, record } = decodePayload(request.payload);
   const current = await getState(request);
   const moved = record
@@ -217,6 +269,43 @@ export async function cancelRequest({ auth, project, request, req }) {
 
 // ---------------------------------------------------------------- execution
 
+/**
+ * Why a request must not be sent or approved any more, or null. A field it would write may have
+ * become private after it was made, or the record may be locked. Throws PrivacyUnavailableError
+ * when that cannot be checked: the caller then waits, and sends or approves nothing.
+ */
+async function privacyRefusal(request, project, privacy = null) {
+  const p = privacy || await loadPrivacy(project, request);
+  if (p.locked) return { code: 'PRIVACY_LIMIT', message: 'This record has more private fields than UNDO checks, so nothing was sent' };
+  const { changes, record } = decodePayload(request.payload);
+  const hits = record
+    ? privatePathsFor(p, record).some((path) => shared.isSafeSkipPath(path) && removePaths(record, [path]).matched.length)
+    : changes.some((c) => isFieldPrivate(c.field, p) || (c.action === 'set' && (
+      p.recordPaths.some((path) => isWithin(path, c.field) && removeBelow(c.value, c.field, [path]).matched.length)
+      || redact(setPath({}, c.field, c.value), p.entries).redacted.length > 0)));
+  return hits ? { code: 'PRIVATE_PATH_ADDED', message: 'A field of this restore was marked private after it was requested, so nothing was sent. Create a new restore' } : null;
+}
+
+/** Private paths the application must neither write nor need: sent with the instruction. */
+function sentPrivatePaths(request, privacy) {
+  const { record } = decodePayload(request.payload);
+  return privatePathsFor(privacy, record).filter((p) => shared.isSafeSkipPath(p)).slice(0, 5000);
+}
+
+/**
+ * Checks a request once more and builds what is sent to the application. Returns
+ * { instruction } or { refusal }. Throws PrivacyUnavailableError when privacy cannot be checked.
+ */
+export async function prepareInstruction(request, project) {
+  const privacy = await loadPrivacy(project, request);
+  const refusal = await privacyRefusal(request, project, privacy);
+  if (refusal) return { refusal };
+  const privatePaths = sentPrivatePaths(request, privacy);
+  await RecoveryRequest.updateOne({ _id: request._id }, { $set: { sentPrivatePaths: privatePaths } });
+  request.sentPrivatePaths = privatePaths;
+  return { instruction: restoreInstruction(request, project) };
+}
+
 /** The instruction a customer application receives, by webhook or by polling. */
 export function restoreInstruction(request, project) {
   const { changes, record } = decodePayload(request.payload);
@@ -226,6 +315,10 @@ export function restoreInstruction(request, project) {
     mode: request.mode === 'recreate' ? 'recreate' : 'fields',
     changes, ...(record ? { record } : {}),
     requestedBy: request.requestedBy.name, approvedBy: request.approvedBy?.name, reason: request.reason || null,
+    // What this server can verify, so a current SDK knows it may skip calculated fields and keep
+    // private values private. Older servers send neither, and current SDKs then refuse to write.
+    accepts: { skippedFields: true, privateChecks: true },
+    privatePaths: request.sentPrivatePaths || [],
   };
 }
 
@@ -260,56 +353,84 @@ export const releaseLease = (request, note) => RecoveryRequest.updateOne(
 export async function completeRequest(request, project, result) {
   if (!shared.ACTIVE_RECOVERY_STATUSES.includes(request.status)) return request;
   const { changes, record } = decodePayload(request.payload);
+  const correlationId = typeof result.correlationId === 'string' && CORRELATION.test(result.correlationId) ? result.correlationId : undefined;
 
   if (result.status === 'conflict') {
     await recordObservedState(request, project, result);
+    const code = result.resourceMissing ? 'RECORD_MISSING' : reportedCode(result.code, 'LIVE_VALUE_CHANGED');
+    const current = await maskedCurrent(request, project, result.current);
     return finish(request, project, {
-      status: 'CONFLICT', conflict: encodePayload({ fields: Array.isArray(result.conflicts) ? result.conflicts.slice(0, 500) : [], current: result.current || {} }),
-      error: { code: result.resourceMissing ? 'RECORD_MISSING' : 'LIVE_VALUE_CHANGED', message: text(result.message, 'The live record no longer matches. Nothing was written') },
+      status: 'CONFLICT', conflict: encodePayload({ fields: Array.isArray(result.conflicts) ? result.conflicts.filter(shared.isSafeSkipPath).slice(0, 500) : [], current }),
+      error: { code, message: REPORTED[code] }, correlationId,
     });
   }
   if (result.status !== 'applied') {
-    return finish(request, project, {
-      status: 'FAILED',
-      error: { code: result.status === 'unsupported' ? 'UNSUPPORTED_BY_INTEGRATION' : 'HANDLER_FAILED', message: text(result.message, 'Your application reported that the restore failed') },
-    });
+    const code = result.status === 'unsupported' ? reportedCode(result.code, 'UNSUPPORTED_BY_INTEGRATION') : reportedCode(result.code, 'HANDLER_FAILED');
+    return finish(request, project, { status: 'FAILED', error: { code, message: REPORTED[code] }, correlationId });
   }
-  const mismatch = record ? findRecordMismatch(record, result.record) : findFieldMismatch(changes, result.after);
-  if (mismatch) {
-    return finish(request, project, {
-      status: 'FAILED', error: { code: 'VERIFICATION_FAILED', message: `Your application reported success, but ${mismatch}. Check this record manually` },
+
+  // Without a complete answer about private paths the report cannot be checked: the application
+  // is asked again later (its ledger answers without writing twice). Nothing is decided now.
+  const privacy = await loadPrivacy(project, request);
+  const known = await getState(request);
+  let verified;
+  try {
+    verified = verifyApplied(request, result, {
+      changes, record, sentPrivatePaths: request.sentPrivatePaths || [], knownState: known?.deleted ? {} : known?.state || {}, entries: privacy.entries,
     });
+  } catch (error) {
+    if (isRefused(error)) return finish(request, project, { status: 'FAILED', error: { code: 'VERIFICATION_FAILED', message: error.message }, correlationId });
+    if (error.code === 'NOTHING_RESTORED') return finish(request, project, { status: 'FAILED', error: { code: 'NOTHING_RESTORED', message: REPORTED.NOTHING_RESTORED }, correlationId });
+    throw error;
   }
-  return finish(request, project, { status: 'SUCCEEDED', warning: text(result.warning, null) }, { changes, record });
+  const warning = typeof result.warningCode === 'string' ? WARNINGS[result.warningCode] || null : null;
+  return finish(request, project, { status: 'SUCCEEDED', warning, correlationId, verified }, { verified, record });
 }
 
-const text = (value, fallback) => (typeof value === 'string' && value ? value.slice(0, 500) : fallback);
-
-function findFieldMismatch(changes, after = {}) {
-  const bad = changes.find((c) => {
-    const got = Object.hasOwn(after || {}, c.field) ? after[c.field] : null;
-    if (!got) return true;
-    return c.action === 'unset' ? got.exists : !(got.exists && isEqual(got.value, c.value));
-  });
-  return bad && `"${bad.field}" does not have the restored value`;
-}
-
-/** The recreated record may contain more (defaults, timestamps) but must contain everything sent. */
-function findRecordMismatch(record, reported) {
-  if (!reported || typeof reported !== 'object') return 'it did not return the recreated record';
-  const lost = diff(record, reported).find((c) => 'before' in c && !('after' in c && (c.field === '__v' || /^updatedAt$/i.test(c.field))));
-  return lost && `"${lost.field}" does not have the restored value`;
+/** Live values a conflict reported, without anything private. Nothing when privacy cannot be checked. */
+async function maskedCurrent(request, project, current) {
+  if (!current || typeof current !== 'object') return {};
+  try {
+    const privacy = await loadPrivacy(project, request);
+    const out = {};
+    for (const [field, live] of Object.entries(current)) {
+      if (!shared.isSafeSkipPath(field) || !live || typeof live !== 'object') continue;
+      if (!live.exists) { out[field] = { exists: false }; continue; }
+      const m = maskValue(field, live.value, privacy);
+      if (!m.hidden) out[field] = { exists: true, value: m.value };
+    }
+    return out;
+  } catch (error) {
+    if (isPrivacyUnavailable(error)) return {};
+    throw error;
+  }
 }
 
 /** Moves a request to its final state. On success the new RESTORE event is written with it. */
-async function finish(request, project, { status, error, warning, conflict: conflictPayload }, applied) {
+/** The timeline sentence of a finished restore. Only fixed sentences and field paths (D9). */
+function outcomeNote({ error, warning, verified }) {
+  if (error) return error.message;
+  const parts = ['Restored values were verified'];
+  const skipped = verified?.skippedFields || [];
+  if (skipped.length) parts[0] = `Restored and verified, except ${skipped.length} field${skipped.length === 1 ? '' : 's'} that ${skipped.length === 1 ? 'was' : 'were'} skipped because your application calculates ${skipped.length === 1 ? 'it' : 'them'}: ${skipped.slice(0, 10).map((f) => f.field).join(', ')}${skipped.length > 10 ? ' and more' : ''}`;
+  if (verified?.verification?.some((v) => v.by === 'application')) parts.push('Some values were verified by your application and kept private');
+  if (verified?.notices?.includes('CALCULATED_FIELD_STORED')) parts.push('A skipped field is stored in your database; UNDO did not change it');
+  if (warning) parts.push(warning);
+  return parts.join('. ');
+}
+
+async function finish(request, project, { status, error, warning, conflict: conflictPayload, correlationId, verified }, applied) {
   const finished = await inTransaction(async (session) => {
     const updated = await RecoveryRequest.findOneAndUpdate(
       { _id: request._id, status: { $in: shared.ACTIVE_RECOVERY_STATUSES } },
       {
-        $set: { status, finishedAt: new Date(), ...(error ? { error } : {}), ...(conflictPayload ? { conflict: conflictPayload } : {}) },
+        $set: {
+          status, finishedAt: new Date(), ...(error ? { error } : {}), ...(conflictPayload ? { conflict: conflictPayload } : {}),
+          ...(correlationId ? { correlationId } : {}),
+          ...(verified ? { skippedFields: verified.skippedFields, verification: verified.verification, privateFields: verified.privateFields, notices: verified.notices } : {}),
+        },
         $unset: { activeKey: '', lease: '' },
-        $push: { timeline: { at: new Date(), status, note: error?.message || `Restored values were verified${warning ? `. Your application reported: ${warning}` : ''}` } },
+        $push: { timeline: { at: new Date(), status, note: outcomeNote({ error, warning, verified }) } },
       },
       { returnDocument: 'after', session },
     );
@@ -327,10 +448,10 @@ async function finish(request, project, { status, error, warning, conflict: conf
 }
 
 /** History is never edited. A restore is added as a new event with its own version. */
-async function writeRestoreEvent(request, project, { changes, record }, session) {
-  const payload = record
-    ? { snapshot: record, recreated: true }
-    : { changes: changes.map((c) => ({ field: c.field, ...(c.expected.exists ? { before: c.expected.value } : {}), ...(c.action === 'set' ? { after: c.value } : {}) })) };
+async function writeRestoreEvent(request, project, { verified, record }, session) {
+  // Built from what the application reported and UNDO verified: the database's own values,
+  // without skipped and private parts. Private paths are recorded as such, never with a value.
+  const payload = record ? { snapshot: verified.event.snapshot, recreated: true } : { changes: verified.event.changes };
   const stored = encodePayload(payload);
   // The write happened after the instruction was first handed out. A change of the same field that
   // was reported since then came after the restore, because the restore would have met a conflict.
@@ -339,7 +460,7 @@ async function writeRestoreEvent(request, project, { changes, record }, session)
   const [event] = await Event.create([{
     project: project._id, resource: request.resource, resourceId: request.resourceId, resourceLabel: request.resourceLabel,
     operation: 'RESTORE', payload: stored, payloadHash: shared.sha256Hex(canonicalJson(payload)), sizeBytes: stored.data.length,
-    changedFields: request.fields, redactedFields: [],
+    changedFields: record ? Object.keys(verified.event.snapshot) : verified.event.changes.map((c) => c.field), redactedFields: verified.privateFields,
     actor: person ? { id: person.publicId, type: 'undo_user', name: person.name } : { id: 'api', type: 'api_key', name: request.requestedBy.name },
     idempotencyKey: `restore:${request.publicId}`, recoveryId: request.publicId, source: 'recovery',
     metadata: JSON.stringify({ restoredFromEvent: request.eventPublicId, ...(request.reason ? { reason: request.reason } : {}) }),
@@ -355,8 +476,15 @@ async function writeRestoreEvent(request, project, { changes, record }, session)
 async function recordObservedState(request, project, result) {
   const state = await getState(request);
   if (!state) return;
+  // Live values of private fields are never added to history. Without a privacy answer, nothing is.
+  let privacy;
+  try { privacy = await loadPrivacy(project, request); } catch (error) { if (isPrivacyUnavailable(error)) return; throw error; }
+  if (privacy.locked) return;
+  const showable = (field, live) => !live?.exists || (() => { const m = maskValue(field, live.value, privacy); return !m.hidden && !m.partlyHidden; })();
   const base = {
-    project: project._id, resource: request.resource, resourceId: request.resourceId, resourceLabel: request.resourceLabel,
+    project: project._id, resource: request.resource, resourceId: request.resourceId,
+    // The record's own label, with its origin, so it is masked by the same rules as every label.
+    ...(state.resourceLabel ? { resourceLabel: state.resourceLabel, ...(state.resourceLabelField ? { resourceLabelField: state.resourceLabelField } : {}) } : {}),
     redactedFields: [], occurredAt: new Date(), status: 'PENDING', source: 'observed', recoveryId: request.publicId,
     idempotencyKey: `observed:${request.publicId}`, actor: { id: 'unknown', type: 'system', name: 'Changed outside UNDO' },
   };
@@ -370,7 +498,7 @@ async function recordObservedState(request, project, result) {
     if (state.deleted) return;
     const requested = new Set(request.fields);
     const changes = Object.entries(result.current || {})
-      .filter(([field, live]) => requested.has(field) && live && typeof live === 'object' && !sameValue(valueAt(state.state, field), { exists: Boolean(live.exists), value: live.value }))
+      .filter(([field, live]) => requested.has(field) && live && typeof live === 'object' && showable(field, live) && !sameValue(valueAt(state.state, field), { exists: Boolean(live.exists), value: live.value }))
       .map(([field, live]) => {
         const known = valueAt(state.state, field);
         return { field, ...(known.exists ? { before: known.value } : {}), ...(live.exists ? { after: live.value } : {}) };
@@ -398,9 +526,16 @@ async function notifyOutcome(request, project) {
   await notify({
     users, project, type: ok ? 'recovery.succeeded' : 'recovery.failed',
     title: ok ? `Restored ${describe(request)}` : `Restore ${request.status === 'CONFLICT' ? 'stopped by a conflict' : 'failed'} for ${describe(request)}`,
-    body: ok ? `${request.fields.length} field${request.fields.length === 1 ? '' : 's'} restored and verified.` : request.error?.message,
-    link: link(request),
+    body: ok ? restoredBody(request) : request.error?.message,
+    link: link(request), subject: { resource: request.resource, resourceId: request.resourceId },
   });
+}
+
+function restoredBody(request) {
+  const skipped = request.skippedFields?.length || 0;
+  const total = request.fields.length;
+  if (!skipped) return `${total} field${total === 1 ? '' : 's'} restored and verified.`;
+  return `Restored and verified, except ${skipped} field${skipped === 1 ? '' : 's'} that ${skipped === 1 ? 'was' : 'were'} skipped. This was not a complete restore: open it to see which.`;
 }
 
 export const failRequest = (request, project, code, message) => finish(request, project, { status: 'FAILED', error: { code, message } });
@@ -425,12 +560,48 @@ export async function expireRequests() {
 
 // ------------------------------------------------------------------ reading
 
-export async function serializeRequest(r, project, { detail = false } = {}) {
+/** A stored error as it may be shown: application-reported codes always get their fixed sentence (D9). */
+/**
+ * Requests made by this version store only codes, fixed sentences and field paths in their errors
+ * and timeline (D9). Older versions could store an application's own text there, or a network or
+ * parse error quoting a webhook's answer. Such text is never shown: an older request's error is
+ * rebuilt from its code, and its notes after it was sent are replaced by fixed sentences.
+ */
+const TEXT_VERSION = 2;
+const LEGACY_NOTES = {
+  QUEUED: 'Waiting to be tried again', EXECUTING: 'Sent to your application', SUCCEEDED: 'Restored',
+  FAILED: 'The restore did not complete', CONFLICT: 'The live record had changed, so nothing was restored', CANCELLED: 'Cancelled',
+};
+const FIXED_LEGACY_NOTES = new Set(['Requested', 'Approved', 'Cancelled', 'Sent to your application', 'Restored values were verified']);
+const legacy = (r) => !(r.textVersion >= TEXT_VERSION);
+const shownError = (e, r) => {
+  if (!e?.code) return null;
+  const code = shared.isSafeSkipPath(e.code) && /^[A-Z][A-Z0-9_]{1,63}$/.test(e.code) ? e.code : 'ERROR';
+  if (REPORTED[code]) return { code, message: REPORTED[code] };
+  return { code, message: legacy(r) ? `The restore did not complete (${code})` : e.message };
+};
+const shownNote = (t, r) => {
+  if (typeof t.note !== 'string' || !legacy(r) || FIXED_LEGACY_NOTES.has(t.note)) return t.note;
+  return LEGACY_NOTES[t.status] || 'Updated';
+};
+
+/**
+ * A request as the API shows it. `privacy` is the record's privacy (history-view.js): without it,
+ * the label is hidden and, in detail, nothing that holds values is returned.
+ */
+export async function serializeRequest(r, project, { detail = false, privacy } = {}) {
+  let p = privacy;
+  if (detail && p === undefined) p = await loadPrivacy(project, r); // throws when it cannot be checked
   const base = {
     id: r.publicId, projectId: project?.publicId, projectName: project?.name, eventId: r.eventPublicId, batchId: r.batchId || null,
-    resource: r.resource, resourceId: r.resourceId, resourceLabel: r.resourceLabel || null,
+    resource: r.resource, resourceId: r.resourceId, resourceLabel: p ? maskLabel(r.resourceLabel, p, null) : null, labelHidden: !p || Boolean(r.resourceLabel && !maskLabel(r.resourceLabel, p, null)),
     mode: r.mode, target: r.target, fields: r.fields, baseVersion: r.baseVersion, reason: r.reason || null,
-    status: r.status, error: r.error?.code ? r.error : null,
+    status: r.status, error: shownError(r.error, r),
+    skippedFields: (r.skippedFields || []).map((x) => ({ field: x.field, reason: x.reason })),
+    privateFields: [...(r.privateFields || [])],
+    verification: (r.verification || []).map((x) => ({ field: x.field, check: x.check, by: x.by })),
+    notices: [...(r.notices || [])],
+    correlationId: r.correlationId || null,
     requestedBy: r.requestedBy?.name || null, approvedBy: r.approvedBy?.name || null,
     requestedByUserId: r.requestedBy?.user ? String(r.requestedBy.user) : null,
     approvedAt: r.approvedAt || null, finishedAt: r.finishedAt || null, expiresAt: r.expiresAt, createdAt: r.createdAt,
@@ -439,13 +610,31 @@ export async function serializeRequest(r, project, { detail = false } = {}) {
   if (!detail) return base;
   const payload = decodePayload(r.payload);
   const incident = r.incident ? await Incident.findById(r.incident).lean() : null;
+  const show = (field, v) => {
+    if (!v?.exists) return v;
+    if (p.locked) return { exists: true, hidden: true };
+    const m = maskValue(field, v.value, p);
+    return m.hidden ? { exists: true, hidden: true } : { exists: true, value: m.value, ...(m.partlyHidden ? { partlyHidden: true } : {}) };
+  };
+  const conflict = r.conflict ? decodePayload(r.conflict) : null;
   return {
     ...base,
     incidentId: incident?.publicId || null,
     items: payload.record
-      ? Object.entries(payload.record).map(([field, value]) => ({ field, current: { exists: false }, target: { exists: true, value } }))
-      : payload.changes.map((c) => ({ field: c.field, current: c.expected, target: c.action === 'unset' ? { exists: false } : { exists: true, value: c.value } })),
-    conflict: r.conflict ? decodePayload(r.conflict) : null,
-    timeline: r.timeline,
+      ? Object.entries(payload.record).map(([field, value]) => ({ field, current: { exists: false }, target: show(field, { exists: true, value }) }))
+      : payload.changes.map((c) => ({ field: c.field, current: show(c.field, c.expected), target: c.action === 'unset' ? { exists: false } : show(c.field, { exists: true, value: c.value }) })),
+    conflict: conflict && { fields: conflict.fields || [], current: Object.fromEntries(Object.entries(conflict.current || {}).map(([f, v]) => [f, show(f, v)])) },
+    timeline: (r.timeline || []).map((t) => ({ at: t.at, status: t.status, note: shownNote(t, r), ...(t.by ? { by: t.by } : {}) })),
   };
+}
+
+/** Privacy for a page of requests. Failure hides every label and is reported, never ignored. */
+export async function privacyForRequests(rows) {
+  try {
+    const map = await loadPrivacyMany(rows.map((r) => ({ project: r.project, resource: r.resource, resourceId: r.resourceId })));
+    return { get: (r) => map.get({ project: r.project, resource: r.resource, resourceId: r.resourceId }), degraded: false };
+  } catch (error) {
+    if (isPrivacyUnavailable(error)) return { get: () => null, degraded: true };
+    throw error;
+  }
 }

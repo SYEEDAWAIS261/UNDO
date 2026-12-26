@@ -6,6 +6,8 @@ The tools are `scripts/ops/backup.js`, `restore.js` and `drill.js`. On a server 
 
 Each tool reads the connection string from `MONGODB_URI` only, never from the command line, and prints the server and database name, never the credentials. None of them prints a key, a secret or document contents.
 
+> **Private data in backups and archives.** UNDO hides excluded and private fields when history is read, including in older events, but it does not remove them from stored events. Database backups and retention archives (`ARCHIVE_DIR`) therefore still contain values that were recorded before a field became private. Keep them as protected as the database. Secure erasure from backups is not available.
+
 ## The backup key
 
 Backups are encrypted with `BACKUP_ENCRYPTION_KEY`, a key of their own:

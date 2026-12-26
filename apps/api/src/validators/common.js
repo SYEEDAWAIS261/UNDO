@@ -35,6 +35,8 @@ export const resourceParams = z.object({ resource, resourceId });
 export const captureEvent = z.object({
   resource, resourceId,
   resourceLabel: z.string().trim().min(1).max(200).optional(),
+  /** The field the label comes from. Lets UNDO hide the label wherever that field is private. */
+  resourceLabelField: z.string().trim().min(1).max(200).refine((f) => shared.isSafePath(f), 'must be a field path such as "name"').optional(),
   operation: z.enum(['CREATE', 'UPDATE', 'DELETE', 'BULK_UPDATE', 'BULK_DELETE']),
   before: record.optional(),
   after: record.optional(),

@@ -8,7 +8,8 @@ import { env } from '../config/env.js';
 import { SecretError, decryptSecret, encryptSecret, publicId, randomId } from '../utils/crypto.js';
 import { logger } from '../config/logger.js';
 import { badRequest, notFound } from '../utils/errors.js';
-import { completeRequest, failRequest, leaseRequest, releaseLease, restoreInstruction } from './recovery.service.js';
+import { codedError, errorCode } from '../utils/safe-error.js';
+import { completeRequest, failRequest, leaseRequest, prepareInstruction, releaseLease } from './recovery.service.js';
 
 const { HEADERS, isTimestampFresh, signWebhook, verifyWebhookResponse } = shared;
 const TIMEOUT_MS = 10_000;
@@ -46,7 +47,7 @@ const guardedLookup = (hostname, options, callback) => {
   dns.lookup(hostname, { ...options, all: true }, (error, addresses) => {
     if (error) { callback(error); return; }
     if (!env.ALLOW_PRIVATE_WEBHOOKS && addresses.some((a) => isPrivateAddress(a.address))) {
-      callback(new Error('The webhook host resolves to a private address'));
+      callback(Object.assign(new Error('The webhook host resolves to a private address'), { code: 'WEBHOOK_PRIVATE_DNS' }));
       return;
     }
     if (options.all) callback(null, addresses);
@@ -94,13 +95,25 @@ export const serializeEndpoint = (e) => e && ({
 
 // ---------------------------------------------------------------- delivery
 
+const NETWORK_TEXT = {
+  WEBHOOK_PRIVATE_HOST: 'The webhook host is a private address',
+  WEBHOOK_PRIVATE_DNS: 'The webhook host resolves to a private address',
+  WEBHOOK_TOO_LARGE: 'The response is larger than 1 MB',
+  WEBHOOK_TIMEOUT: `No complete answer within ${TIMEOUT_MS / 1000} seconds`,
+  ECONNREFUSED: 'The webhook refused the connection',
+  ECONNRESET: 'The webhook closed the connection',
+  ENOTFOUND: 'The webhook host name could not be found',
+  EAI_AGAIN: 'The webhook host name could not be looked up',
+  ETIMEDOUT: 'The connection to the webhook timed out',
+};
+
 function post(target, body, headers) {
   return new Promise((resolve, reject) => {
     const url = new URL(target);
     const client = url.protocol === 'https:' ? https : http;
     // A literal IP address skips DNS, so it is checked here.
     const host = url.hostname.replace(/^\[|\]$/g, '');
-    if (net.isIP(host) && !env.ALLOW_PRIVATE_WEBHOOKS && isPrivateAddress(host)) { reject(new Error('The webhook host is a private address')); return; }
+    if (net.isIP(host) && !env.ALLOW_PRIVATE_WEBHOOKS && isPrivateAddress(host)) { reject(Object.assign(new Error(NETWORK_TEXT.WEBHOOK_PRIVATE_HOST), { code: 'WEBHOOK_PRIVATE_HOST' })); return; }
     const request = client.request(url, {
       method: 'POST', lookup: guardedLookup, agent: false,
       headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body), 'user-agent': 'UNDO-Webhooks/1.0', ...headers },
@@ -109,14 +122,14 @@ function post(target, body, headers) {
       let size = 0;
       response.on('data', (chunk) => {
         size += chunk.length;
-        if (size > MAX_RESPONSE_BYTES) request.destroy(new Error('The response is larger than 1 MB'));
+        if (size > MAX_RESPONSE_BYTES) request.destroy(Object.assign(new Error(NETWORK_TEXT.WEBHOOK_TOO_LARGE), { code: 'WEBHOOK_TOO_LARGE' }));
         else chunks.push(chunk);
       });
       response.on('end', () => resolve({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks).toString('utf8') }));
       response.on('error', reject);
     });
     // A total deadline. The socket timeout option only measures inactivity.
-    const deadline = setTimeout(() => request.destroy(new Error(`No complete answer within ${TIMEOUT_MS / 1000} seconds`)), TIMEOUT_MS);
+    const deadline = setTimeout(() => request.destroy(Object.assign(new Error(NETWORK_TEXT.WEBHOOK_TIMEOUT), { code: 'WEBHOOK_TIMEOUT' })), TIMEOUT_MS);
     request.on('close', () => clearTimeout(deadline));
     request.on('error', reject);
     request.end(body);
@@ -142,6 +155,7 @@ async function deliver({ project, endpoint, type, data, attempt, recovery }) {
     // attempt is recorded like any failed delivery, so a restore is never left waiting for an answer.
     logger.error({ project: project.publicId, endpoint: endpoint.publicId, code: error.code }, `Webhook signing secret cannot be read: ${error.message}. Add the missing key to ENCRYPTION_PREVIOUS_KEYS`);
     outcome.nothingSent = true;
+    outcome.code = 'WEBHOOK_SECRET_UNAVAILABLE';
     outcome.error = `UNDO could not read this webhook's signing secret (${error.code}). Nothing was sent`;
   }
   const timestamp = String(Math.floor(Date.now() / 1000));
@@ -161,7 +175,9 @@ async function deliver({ project, endpoint, type, data, attempt, recovery }) {
       outcome.error = 'The response was not signed correctly. Check the webhook signing secret';
       outcome.retryable = false;
     } else {
-      const result = JSON.parse(response.body);
+      // A parse error quotes the body, which is the application's free text: never kept (D9).
+      let result = null;
+      try { result = JSON.parse(response.body); } catch { result = null; }
       if (typeof result?.status === 'string') {
         outcome.result = result;
         outcome.ok = true;
@@ -171,7 +187,9 @@ async function deliver({ project, endpoint, type, data, attempt, recovery }) {
       }
     }
   } catch (error) {
-    outcome.error = String(error.message).slice(0, 300);
+    // Fixed texts by code: a network error's message is never kept (D9).
+    const code = errorCode(error);
+    outcome.error = NETWORK_TEXT[code] || `The webhook could not be reached (${code})`;
   }
   await Promise.all([
     WebhookDelivery.create({
@@ -200,10 +218,34 @@ export async function deliverRestore({ recovery }, { attempt, isLastAttempt }) {
   const endpoint = await WebhookEndpoint.findOne({ project: project._id, enabled: true }).select('+secretEncrypted');
   if (!endpoint) { await failRequest(request, project, 'NO_WEBHOOK', 'The webhook was removed or turned off'); return; }
 
+  // Checked once more before anything is sent. Without a privacy answer nothing is sent: the job
+  // tries again, and gives up on its last attempt without having sent anything.
+  let prepared;
+  try {
+    prepared = await prepareInstruction(request, project);
+  } catch (error) {
+    if (error.code !== 'PRIVACY_CHECK_UNAVAILABLE') throw error;
+    if (isLastAttempt) { await failRequest(request, project, 'PRIVACY_CHECK_UNAVAILABLE', 'UNDO could not check which fields of this record are private, so nothing was sent and nothing was written. Request the restore again'); return; }
+    await releaseLease(request, 'Waiting: UNDO could not check which fields are private');
+    throw error;
+  }
+  if (prepared.refusal) { await failRequest(request, project, prepared.refusal.code, prepared.refusal.message); return; }
+
   const outcome = await deliver({
-    project, endpoint, type: 'restore.requested', data: { restore: restoreInstruction(request, project) }, attempt, recovery: request,
+    project, endpoint, type: 'restore.requested', data: { restore: prepared.instruction }, attempt, recovery: request,
   });
-  if (outcome.ok) { await completeRequest(request, project, outcome.result); return; }
+  if (outcome.ok) {
+    try {
+      await completeRequest(request, project, outcome.result);
+    } catch (error) {
+      // The application answered but its answer cannot be checked yet. The next attempt delivers
+      // again and the application's ledger answers without writing twice.
+      if (error.code !== 'PRIVACY_CHECK_UNAVAILABLE') throw error;
+      if (isLastAttempt) { await failRequest(request, project, 'PRIVACY_CHECK_UNAVAILABLE', 'Your application reported a result, but UNDO could not check it. Check the live record'); return; }
+      throw error;
+    }
+    return;
+  }
   if (!outcome.retryable || isLastAttempt) {
     if (outcome.nothingSent) {
       await failRequest(request, project, 'WEBHOOK_SECRET_UNAVAILABLE', 'UNDO could not read the signing secret of this webhook, so nothing was sent and nothing was written. An administrator has to restore the missing encryption key. Then request the restore again');
@@ -213,5 +255,5 @@ export async function deliverRestore({ recovery }, { attempt, isLastAttempt }) {
     return;
   }
   await releaseLease(request, `${outcome.error}. Trying again`);
-  throw new Error(outcome.error);
+  throw codedError(outcome.code || 'WEBHOOK_RETRY');
 }

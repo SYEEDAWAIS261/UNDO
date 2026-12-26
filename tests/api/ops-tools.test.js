@@ -3,12 +3,28 @@
 // without them; a full round trip with the real tools runs when they are installed (last block).
 import crypto from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { Readable } from 'node:stream';
 import os from 'node:os';
 import path from 'node:path';
 import mongoose from 'mongoose';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+
+// The stand-ins are Node.js scripts. Windows starts only real programs without a shell, and the ops
+// tools start their tools without one, as they should. So only the start of a stand-in is turned
+// into "node <script> <same arguments>"; the real tools, docker and the API start unchanged, and
+// every start of a stand-in is recorded with the exact command and arguments the tools used.
+const standIns = vi.hoisted(() => ({ scripts: new Map(), started: [] }));
+vi.mock('node:child_process', async (importOriginal) => {
+  const real = await importOriginal();
+  const spawn = (command, args = [], options = {}) => {
+    const script = standIns.scripts.get(command);
+    if (!script) return real.spawn(command, args, options);
+    standIns.started.push({ command, args });
+    return real.spawn(process.execPath, [script, ...args], options);
+  };
+  return { ...real, spawn, default: { ...real, spawn } };
+});
 import {
   OpsError, assertSameServer, backupKey, checkManifest, compareDescriptions, configuredKeyIds, decryptToTemp, describeDatabase, encryptTo, keyIdOf, maskUri, parseArgs, redactTool, signManifest,
 } from '../../scripts/ops/lib.js';
@@ -52,10 +68,11 @@ async function stubTools() {
   dir = await mkdtemp(path.join(os.tmpdir(), 'undo-ops-test-'));
   const tools = path.join(dir, 'tools');
   await (await import('node:fs/promises')).mkdir(tools);
-  await writeFile(path.join(tools, 'mongodump'), `#!${process.execPath}\nprocess.stdout.write(Buffer.from('fake-archive-'.repeat(5000)));\n`);
-  await writeFile(path.join(tools, 'mongorestore'), `#!${process.execPath}\nconst fs = require('node:fs'); const crypto = require('node:crypto');\nconst a = process.argv.find((x) => x.startsWith('--archive=')).slice(10);\nconst c = process.argv.find((x) => x.startsWith('--config=')).slice(9);\nif (!fs.readFileSync(c, 'utf8').startsWith('uri: ')) process.exit(9);\nfs.writeFileSync(${JSON.stringify(path.join(dir, 'restored.sha256'))}, crypto.createHash('sha256').update(fs.readFileSync(a)).digest('hex'));\n`);
-  await chmod(path.join(tools, 'mongodump'), 0o755);
-  await chmod(path.join(tools, 'mongorestore'), 0o755);
+  const script = (name) => path.join(tools, `${name}.cjs`);
+  await writeFile(script('mongodump'), "process.stdout.write(Buffer.from('fake-archive-'.repeat(5000)));\n");
+  await writeFile(script('mongorestore'), `const fs = require('node:fs'); const crypto = require('node:crypto');\nconst a = process.argv.find((x) => x.startsWith('--archive=')).slice(10);\nconst c = process.argv.find((x) => x.startsWith('--config=')).slice(9);\nif (!fs.readFileSync(c, 'utf8').startsWith('uri: ')) process.exit(9);\nfs.writeFileSync(${JSON.stringify(path.join(dir, 'restored.sha256'))}, crypto.createHash('sha256').update(fs.readFileSync(a)).digest('hex'));\n`);
+  // The tools start <MONGO_TOOLS_DIR>/<tool>, exactly as they would start the real one.
+  for (const name of ['mongodump', 'mongorestore']) standIns.scripts.set(path.join(tools, name), script(name));
   return tools;
 }
 
@@ -143,7 +160,13 @@ describe('backup and restore', () => {
     const tools = await stubTools();
     const db = dbName();
     await sample(db);
+    standIns.started.length = 0;
     const made = await backup({ uri: uriFor(db), db, out: path.join(dir, 'out'), env: { ...env, MONGO_TOOLS_DIR: tools } });
+    // mongodump was started directly from MONGO_TOOLS_DIR, given a config file, and no address.
+    expect(standIns.started).toHaveLength(1);
+    expect(standIns.started[0].command).toBe(path.join(tools, 'mongodump'));
+    expect(standIns.started[0].args).toEqual(expect.arrayContaining([expect.stringMatching(/^--config=/), `--db=${db}`, '--archive', '--gzip']));
+    expect(standIns.started[0].args.join(' ')).not.toMatch(/mongodb(\+srv)?:\/\//);
     expect(made.manifest).toMatchObject({ format: 1, consistent: true, source: { db } });
     expect(made.manifest.collections).toHaveLength(3);
     expect(made.manifest.secretKeyIds).toHaveLength(2);

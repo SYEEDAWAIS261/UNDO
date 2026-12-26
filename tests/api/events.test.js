@@ -91,7 +91,10 @@ describe('lifecycle', () => {
 
   it('marks the event failed when the customer\'s write throws, and passes the error on', async () => {
     await expect(undo.track({ ...base, operation: 'UPDATE', before: laptop, after: { ...laptop, price: 3 } }, async () => { throw new Error('disk full'); })).rejects.toThrow('disk full');
-    expect((await undo.getHistory(base)).events[0]).toMatchObject({ status: 'FAILED', statusReason: 'disk full', version: null });
+    const [failed] = (await undo.getHistory(base)).events;
+    // The write's own error text never leaves the application (it can quote values): its class does.
+    expect(failed).toMatchObject({ status: 'FAILED', statusReason: 'Error', version: null });
+    expect(JSON.stringify(failed)).not.toContain('disk full');
   });
 
   it('reconciles events left pending by a crash', async () => {

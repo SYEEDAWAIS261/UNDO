@@ -3426,6 +3426,11 @@
                     "minLength": 1,
                     "maxLength": 200
                   },
+                  "resourceLabelField": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  },
                   "operation": {
                     "type": "string",
                     "enum": [
@@ -3799,6 +3804,11 @@
                           "maxLength": 200
                         },
                         "resourceLabel": {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 200
+                        },
+                        "resourceLabelField": {
                           "type": "string",
                           "minLength": 1,
                           "maxLength": 200
@@ -5845,7 +5855,7 @@
           "Integrations"
         ],
         "summary": "Report the result of a restore",
-        "description": "Needs a signed API request. The SDK signs requests for you.\n\nAPI key scopes: restores:handle. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
+        "description": "Current SDKs also send `skippedFields` (fields the application calculates and did not write), `redactedFields` (paths removed from the report for privacy) and `privateChecks` (true/false results for evidence that was removed). See the guide Restore handlers. A 503 `PRIVACY_CHECK_UNAVAILABLE` means the result could not be checked yet: send it again later; nothing was decided.\n\nNeeds a signed API request. The SDK signs requests for you.\n\nAPI key scopes: restores:handle. A key without them is refused with 403 INSUFFICIENT_SCOPE.",
         "operationId": "post_integrations_restores_id_result",
         "security": [
           {
@@ -5886,6 +5896,68 @@
                           "failed",
                           "unsupported"
                         ]
+                      },
+                      "skippedFields": {
+                        "maxItems": 500,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string",
+                              "maxLength": 512
+                            },
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "calculated",
+                                "not_stored"
+                              ]
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "reason"
+                          ],
+                          "additionalProperties": {}
+                        }
+                      },
+                      "redactedFields": {
+                        "maxItems": 500,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "maxLength": 512
+                        }
+                      },
+                      "privateChecks": {
+                        "maxItems": 1500,
+                        "type": "array",
+                        "items": {
+                          "type": "object",
+                          "properties": {
+                            "field": {
+                              "type": "string",
+                              "maxLength": 512
+                            },
+                            "check": {
+                              "type": "string",
+                              "enum": [
+                                "equals_requested",
+                                "absent",
+                                "unchanged"
+                              ]
+                            },
+                            "ok": {
+                              "type": "boolean"
+                            }
+                          },
+                          "required": [
+                            "field",
+                            "check",
+                            "ok"
+                          ]
+                        }
                       }
                     },
                     "required": [

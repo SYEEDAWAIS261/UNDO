@@ -1,5 +1,16 @@
 import { Event, Incident, RecoveryRequest, ResourceState, UsageRecord } from '../models/index.js';
-import { buildEventFilter, serializeEvent } from './event.service.js';
+import { buildEventFilter, labelConditionFor, serializeEvent } from './event.service.js';
+import { isPrivacyUnavailable, loadPrivacyMany, maskLabel } from './history-view.js';
+
+async function recentEventsView(rows, projectOf) {
+  try {
+    const privacy = await loadPrivacyMany(rows);
+    return { recentEvents: rows.map((e) => serializeEvent(e, projectOf(e), { detail: true, privacy: privacy.get(e) })) };
+  } catch (error) {
+    if (isPrivacyUnavailable(error)) return { recentEvents: [], privacyDegraded: true };
+    throw error;
+  }
+}
 import { connectionStatus } from './connection.service.js';
 import { serializeIncident } from './detection.service.js';
 import { serializeRequest } from './recovery.service.js';
@@ -96,7 +107,8 @@ export async function dashboard(scope) {
       apiRequestsThisMonth: usage[0]?.apiRequests || 0, eventsThisMonth,
       storageBytes: storage[0]?.bytes || 0, unconfirmedEvents: unconfirmed,
     },
-    recentEvents: recentEvents.map((e) => serializeEvent(e, projectOf(e), { detail: true })),
+    // Empty, with privacyDegraded, when privacy cannot be checked: no value is shown unchecked.
+    ...(await recentEventsView(recentEvents, projectOf)),
     recentIncidents: recentIncidents.map((i) => serializeIncident(i, projectOf(i))),
     pendingRequests: await Promise.all(pendingRequests.map((r) => serializeRequest(r, projectOf(r)))),
     projects: projects.map(({ project: p }) => ({
@@ -117,11 +129,24 @@ const cell = (value) => {
 export async function exportEvents(scope, query, res) {
   res.status(200).set({ 'content-type': 'text/csv; charset=utf-8', 'content-disposition': `attachment; filename="undo-activity-${new Date().toISOString().slice(0, 10)}.csv"` });
   res.write(`${['Time (UTC)', 'Project', 'Operation', 'Status', 'Resource', 'Record ID', 'Record name', 'Version', 'Changed fields', 'Actor ID', 'Actor name', 'Event ID'].map(cell).join(',')}\r\n`);
-  const cursor = Event.find(buildEventFilter(scope.ids, query)).sort({ occurredAt: -1 }).limit(MAX_EXPORT_ROWS).lean().cursor();
+  const cursor = Event.find(buildEventFilter(scope.ids, query, await labelConditionFor(scope.ids, query))).sort({ occurredAt: -1 }).limit(MAX_EXPORT_ROWS).lean().cursor();
+  // Record names are checked in batches. When privacy cannot be checked, the names are left empty.
+  const writeBatch = async (batch) => {
+    let privacy = null;
+    try { privacy = await loadPrivacyMany(batch); } catch (error) { if (!isPrivacyUnavailable(error)) throw error; }
+    for (const e of batch) {
+      const label = privacy ? maskLabel(e.resourceLabel, privacy.get(e), e.resourceLabelField) : null;
+      const row = [e.occurredAt.toISOString(), scope.byId.get(String(e.project))?.project.name, e.operation, e.status, e.resource, e.resourceId, label, e.version, e.changedFields.join(' '), e.actor?.id, e.actor?.name, e.publicId];
+      if (!res.write(`${row.map(cell).join(',')}\r\n`)) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
+      if (res.destroyed) return false;
+    }
+    return true;
+  };
+  let batch = [];
   for await (const e of cursor) {
-    const row = [e.occurredAt.toISOString(), scope.byId.get(String(e.project))?.project.name, e.operation, e.status, e.resource, e.resourceId, e.resourceLabel, e.version, e.changedFields.join(' '), e.actor?.id, e.actor?.name, e.publicId];
-    if (!res.write(`${row.map(cell).join(',')}\r\n`)) await new Promise((resolve) => { res.once('drain', resolve); res.once('close', resolve); });
-    if (res.destroyed) return;
+    batch.push(e);
+    if (batch.length === 200) { if (!await writeBatch(batch)) return; batch = []; }
   }
+  if (batch.length && !await writeBatch(batch)) return;
   res.end();
 }

@@ -6,12 +6,15 @@ import { sendEmail } from './email.service.js';
 /**
  * Creates in-app notifications and queues emails, following each person's preferences.
  * Pass `email: false` when the caller already sends its own message.
+ *
+ * Titles and bodies never contain a record's label (D10): they name a record by type and
+ * identifier. `subject` says which record a notification is about.
  */
-export async function notify({ users, project, type, title, body, link, email = true }) {
+export async function notify({ users, project, type, title, body, link, subject, email = true }) {
   const people = await User.find({ _id: { $in: users }, status: 'active' });
   for (const user of people) {
     const pref = user.preferences?.notifications?.[type] || {};
-    if (pref.inApp !== false) await Notification.create({ user: user._id, project: project?._id, type, title, body, link });
+    if (pref.inApp !== false) await Notification.create({ user: user._id, project: project?._id, type, title, body, link, ...(subject ? { subject } : {}) });
     if (email && pref.email !== false) {
       await sendEmail({
         to: user.email, subject: title,
@@ -21,8 +24,19 @@ export async function notify({ users, project, type, title, body, link, email = 
   }
 }
 
+/**
+ * Restore notifications written by older versions named the record by its label, and could carry
+ * an application's own error text. They are shown with the fixed wording of today.
+ */
+const LEGACY_RESTORE = /^recovery\./;
+function shownText(n) {
+  if (n.subject || !LEGACY_RESTORE.test(n.type)) return { title: n.title, body: n.body };
+  const title = n.type === 'recovery.requested' ? 'Restore requested' : n.type === 'recovery.succeeded' ? 'Restore finished' : 'Restore did not finish';
+  return { title, body: 'Open it to see the details.' };
+}
+
 export const serializeNotification = (n) => ({
-  id: n.publicId, type: n.type, title: n.title, body: n.body, link: n.link, readAt: n.readAt || null, createdAt: n.createdAt, isDemo: n.isDemo,
+  id: n.publicId, type: n.type, ...shownText(n), link: n.link, readAt: n.readAt || null, createdAt: n.createdAt, isDemo: n.isDemo,
 });
 
 export async function listNotifications(user, { page, limit, unread }) {

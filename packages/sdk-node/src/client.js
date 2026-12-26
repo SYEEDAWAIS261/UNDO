@@ -2,6 +2,7 @@
 
 const crypto = require('node:crypto');
 const { HandlerRegistry } = require('@undo/integration-core');
+const { STORED_STATE_OPTIONS } = require('@undo/shared');
 const { HttpTransport } = require('./http');
 const { verifyWebhook, signedResponse } = require('./webhooks');
 const { validateConfig, buildEvent, hasChanges, requireText, toId } = require('./validate');
@@ -38,7 +39,10 @@ class Undo {
    * @param {string[]} [options.excludeFields] removed before anything leaves this process
    * @param {(error: Error, event: object) => void} [options.onCaptureError]
    * @param {object} [options.ledger] remembers finished restores; use createMongoLedger in production
-   * @param {object} [options.logger] console-compatible
+   * @param {object} [options.logger] console-compatible. Gets codes and identifiers only, never values
+   * @param {(error: Error, info: { correlationId: string, recoveryId: string }) => void} [options.onRestoreError]
+   *   receives the full error of a failed restore. It stays in your application: decide yourself
+   *   where it may go. The result sent to UNDO carries only a code and the same correlationId.
    */
   constructor(options) {
     const config = { ...DEFAULTS, logger: console, ...options };
@@ -47,6 +51,7 @@ class Undo {
     this.failMode = config.failMode;
     this.excludeFields = config.excludeFields;
     this.onCaptureError = config.onCaptureError;
+    this.onRestoreError = config.onRestoreError;
     this.logger = config.logger;
     this.#webhookSecret = config.webhookSecret;
     this.registry = new HandlerRegistry({ ledger: config.ledger });
@@ -77,7 +82,7 @@ class Undo {
       return this.#captured(data);
     } catch (error) {
       if (!error.retryable || this.failMode === 'closed') throw error;
-      this.logger.error?.(`[undo] Change to ${event.resource} ${event.resourceId} was NOT recorded: ${error.message}`);
+      this.logger.error?.(`[undo] Change to ${event.resource} ${event.resourceId} was NOT recorded: ${describeError(error)}`);
       this.onCaptureError?.(error, event);
       return this.#captured({ captured: false, error });
     }
@@ -111,7 +116,7 @@ class Undo {
     } catch (error) {
       if (throwOnError || !error.retryable || this.failMode === 'closed') throw error;
       for (const event of events) this.onCaptureError?.(error, event);
-      this.logger.error?.(`[undo] ${events.length} changes were NOT recorded: ${error.message}`);
+      this.logger.error?.(`[undo] ${events.length} changes were NOT recorded: ${describeError(error)}`);
       return { results: events.map(() => ({ ok: false, error: { code: error.code, message: error.message } })) };
     }
   }
@@ -141,7 +146,7 @@ class Undo {
     try {
       value = await write();
     } catch (error) {
-      await captured.fail({ reason: error.message }).catch((e) => this.#unconfirmed(captured, e));
+      await captured.fail({ reason: describeError(error) }).catch((e) => this.#unconfirmed(captured, e));
       throw error;
     }
     await captured.commit().catch((e) => this.#unconfirmed(captured, e));
@@ -149,7 +154,7 @@ class Undo {
   }
 
   #unconfirmed(captured, error) {
-    this.logger.warn?.(`[undo] Event ${captured.id} is still PENDING because its result could not be delivered: ${error.message}`);
+    this.logger.warn?.(`[undo] Event ${captured.id} is still PENDING because its result could not be delivered: ${describeError(error)}`);
   }
 
   /**
@@ -256,16 +261,20 @@ class Undo {
         payload = this.verifyWebhook({ rawBody: req.body, headers: req.headers });
         if (payload.projectId !== this.projectId) throw new UndoValidationError('This webhook belongs to a different project');
       } catch (error) {
-        this.logger.warn?.(`[undo] Rejected webhook: ${error.message}`);
+        this.logger.warn?.(`[undo] Rejected webhook: ${describeError(error)}`);
         res.status(401).json({ error: 'Webhook verification failed' });
         return;
       }
       const result = payload.type === 'restore.requested'
-        ? await this.registry.execute(payload.restore)
+        ? await this.registry.execute(payload.restore, this.#restoreOptions())
         : { status: 'ok', projectId: this.projectId, resources: this.registry.describe() };
       const signed = signedResponse(this.#webhookSecret, payload.deliveryId, result);
       res.status(200).set(signed.headers).send(signed.body);
     };
+  }
+
+  #restoreOptions() {
+    return { excludeFields: this.excludeFields, onError: this.onRestoreError };
   }
 
   /**
@@ -280,7 +289,7 @@ class Undo {
       try {
         await this.runPendingRestores();
       } catch (error) {
-        this.logger.warn?.(`[undo] Could not check for restores: ${error.message}`);
+        this.logger.warn?.(`[undo] Could not check for restores: ${describeError(error)}`);
       }
       if (!stopped) timer = setTimeout(schedule, intervalMs);
     };
@@ -299,7 +308,7 @@ class Undo {
     const results = [];
     let undelivered;
     for (const restore of restores) {
-      const result = await this.registry.execute(restore);
+      const result = await this.registry.execute(restore, this.#restoreOptions());
       results.push(result);
       try {
         await this.http.request('POST', `/integrations/restores/${enc(restore.recoveryId)}/result`, {
@@ -308,7 +317,7 @@ class Undo {
       } catch (error) {
         // The others still have to run. UNDO hands this one out again when its lease ends, and the
         // ledger then answers without writing twice.
-        this.logger.warn?.(`[undo] The result of restore ${restore.recoveryId} could not be delivered: ${error.message}`);
+        this.logger.warn?.(`[undo] The result of restore ${restore.recoveryId} could not be delivered: ${describeError(error)}`);
         undelivered = error;
       }
     }
@@ -317,6 +326,10 @@ class Undo {
   }
 }
 
-const toPlain = (value) => (typeof value?.toObject === 'function' ? value.toObject() : value);
+// A Mongoose document gives its stored state: no virtuals, getters or transform.
+const toPlain = (value) => (typeof value?.toObject === 'function' ? value.toObject(STORED_STATE_OPTIONS) : value);
+
+/** What a log line may say about an error: its code and HTTP status, never its message. */
+const describeError = (error) => `${typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code) ? error.code : (typeof error?.name === 'string' && /^[A-Za-z][A-Za-z0-9]{0,39}$/.test(error.name) ? error.name : 'Error')}${Number.isInteger(error?.status) ? ` (HTTP ${error.status})` : ''}`;
 
 module.exports = { Undo };

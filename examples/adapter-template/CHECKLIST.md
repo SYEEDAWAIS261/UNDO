@@ -14,6 +14,9 @@ UNDO contains no code specific to any customer. This list is what has to be foun
 - [ ] Are prices, stock, images or specifications stored in other collections? Each needs its own handler.
 - [ ] How does the application know who is signed in? That value becomes `actor`.
 
+- Which models use virtuals, getters or a `toObject`/`toJSON` transform. UNDO ignores them; a transform that hides fields (a password hash, internal notes) means those fields must go into `excludeFields` or `ignoreFields`.
+- Which field is the record's label. It must not be a private field.
+
 ## 2. Decide
 
 - [ ] Which fields must not leave the application (`excludeFields`)? Passwords, tokens and card data are always removed.

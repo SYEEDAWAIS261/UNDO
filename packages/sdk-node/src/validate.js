@@ -1,6 +1,6 @@
 'use strict';
 
-const { OPERATIONS, serialize, redact, diff } = require('@undo/shared');
+const { OPERATIONS, serialize, redact, diff, isSafePath, setPath } = require('@undo/shared');
 const { UndoConfigError, UndoValidationError } = require('./errors');
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -74,10 +74,20 @@ function buildEvent(input, { excludeFields }) {
   for (const key of ['resourceLabel', 'requestId', 'bulkId', 'idempotencyKey', 'status']) {
     if (input[key] !== undefined) event[key] = requireText(String(input[key]), key);
   }
+  // The field a label comes from lets UNDO hide the label wherever that field is private.
+  // A label from an excluded field is not sent at all: it would reveal the field's value.
+  if (input.resourceLabelField !== undefined) {
+    const field = requireText(String(input.resourceLabelField), 'resourceLabelField');
+    if (!isSafePath(field)) throw new UndoValidationError('"resourceLabelField" must be a field path such as "name"');
+    if (labelIsExcluded(field, excludeFields)) delete event.resourceLabel;
+    else if (event.resourceLabel !== undefined) event.resourceLabelField = field;
+  }
   if (input.occurredAt !== undefined) event.occurredAt = new Date(input.occurredAt).toISOString();
   if (input.metadata !== undefined) event.metadata = redact(serialize(input.metadata), excludeFields).value;
   return event;
 }
+
+const labelIsExcluded = (field, excludeFields) => redact(setPath({}, field, 'x'), excludeFields).redacted.length > 0;
 
 const hasChanges = (event) => !/UPDATE$/.test(event.operation) || diff(event.before, event.after).length > 0;
 

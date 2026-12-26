@@ -3,8 +3,9 @@
 // Named assignments (rather than spreads) so ES modules can import these by name.
 const { serialize, canonicalJson, isEqual, SerializationError } = require('./serialize');
 const { diff, applyChanges, revertChanges, flattenFields, getPath, hasPath, setPath, unsetPath, isPlainObject, isSafePath } = require('./diff');
-const { redact, isProhibitedField, isFieldIncomplete } = require('./redact');
+const { redact, isProhibitedField, isFieldIncomplete, redactedPaths } = require('./redact');
 const { HEADERS, MAX_CLOCK_SKEW_SECONDS, sha256Hex, signRequest, verifyRequestSignature, signWebhook, verifyWebhookSignature, signWebhookResponse, verifyWebhookResponse, isTimestampFresh } = require('./signing');
+const storedPaths = require('./stored-paths');
 const { OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT, SCOPES, SCOPE_INFO, SCOPE_PRESETS } = require('./constants');
 
 module.exports.serialize = serialize;
@@ -24,6 +25,7 @@ module.exports.isSafePath = isSafePath;
 module.exports.redact = redact;
 module.exports.isProhibitedField = isProhibitedField;
 module.exports.isFieldIncomplete = isFieldIncomplete;
+module.exports.redactedPaths = redactedPaths;
 module.exports.HEADERS = HEADERS;
 module.exports.MAX_CLOCK_SKEW_SECONDS = MAX_CLOCK_SKEW_SECONDS;
 module.exports.sha256Hex = sha256Hex;
@@ -42,3 +44,6 @@ module.exports.RESTORE_RESULT = RESTORE_RESULT;
 module.exports.SCOPES = SCOPES;
 module.exports.SCOPE_INFO = SCOPE_INFO;
 module.exports.SCOPE_PRESETS = SCOPE_PRESETS;
+for (const name of ['SKIP_REASONS', 'STORED_STATE_OPTIONS', 'parsePath', 'isSafeSkipPath', 'normalizePath', 'plain', 'isWithin', 'overlaps', 'removePaths', 'removeBelow', 'containsPath']) module.exports[name] = storedPaths[name];
+const obligations = require('./obligations');
+for (const name of ['CHECKS', 'buildObligations', 'isRedacted', 'obligationKey']) module.exports[name] = obligations[name];

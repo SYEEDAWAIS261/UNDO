@@ -1,6 +1,10 @@
 'use strict';
 
 const { isEqual, isSafePath } = require('@undo/shared');
+const { failure, messageFor, newCorrelationId } = require('./diagnostics');
+
+/** Where a handler leaves the original error for onError. Symbols never reach JSON or BSON. */
+const RAW_ERROR = Symbol('undo.rawError');
 
 const own = (obj, key) => Object.prototype.hasOwnProperty.call(obj, key);
 
@@ -47,36 +51,59 @@ class HandlerRegistry {
     }));
   }
 
-  /** Runs one restore. Always resolves to a result object; it does not throw. */
-  async execute(restore) {
+  /**
+   * Runs one restore. Always resolves to a result object; it does not throw.
+   *
+   * @param {object} restore the instruction from UNDO
+   * @param {{ excludeFields?: string[], onError?: Function }} [options]
+   *   excludeFields are removed from everything that is reported. onError receives the full error
+   *   of a failed restore inside the application; it never leaves it.
+   */
+  async execute(restore, { excludeFields = [], onError } = {}) {
+    const correlationId = newCorrelationId();
     const base = { recoveryId: restore?.recoveryId, resource: restore?.resource, resourceId: restore?.resourceId };
+    const report = (error) => {
+      if (!error || typeof onError !== 'function') return;
+      try { onError(error, { correlationId, recoveryId: base.recoveryId, resource: base.resource, resourceId: base.resourceId }); } catch { /* the hook must not change the result */ }
+    };
     try {
       const previous = await this.ledger.get(restore.recoveryId);
-      if (previous) return { ...previous, replayed: true };
+      // Entries written by older versions hold the raw result: they are cleaned like a new one.
+      if (previous) return { ...(previous.sanitized ? previous : finalize(restore, previous, { excludeFields, correlationId })), sanitized: true, replayed: true };
 
       const handler = this.handlers.get(restore.resource);
-      if (!handler) return { ...base, status: 'unsupported', message: `No restore handler is registered for "${restore.resource}"` };
+      if (!handler) return { ...base, status: 'unsupported', code: 'NO_HANDLER', message: messageFor('NO_HANDLER'), correlationId };
       if (restore.mode === 'recreate' && typeof handler.recreate !== 'function') {
-        return { ...base, status: 'unsupported', message: `The "${restore.resource}" handler cannot recreate deleted records` };
+        return { ...base, status: 'unsupported', code: 'RECREATE_UNSUPPORTED', message: messageFor('RECREATE_UNSUPPORTED'), correlationId };
       }
       const unsafe = (restore.changes || []).find((c) => !isSafePath(c.field));
-      if (unsafe) return { ...base, status: 'failed', message: 'The restore contains an unsafe field path' };
+      if (unsafe) return { ...base, ...failure('UNSAFE_PATH', { correlationId }) };
 
+      // An older UNDO server cannot verify a value that is kept private. Refuse before writing,
+      // rather than send the private value or leave a restore that cannot be verified.
+      if (excludeFields.length && !restore.accepts?.privateChecks) {
+        const may = typeof handler.mayRedact === 'function' ? handler.mayRedact(restore, excludeFields) : mightRedact(restore, excludeFields);
+        if (may) return { ...base, ...failure('PRIVACY_NEEDS_NEWER_SERVER', { correlationId }) };
+      }
+
+      const context = { ledger: this.ledger, excludeFields };
       const outcome = restore.mode === 'recreate'
-        ? await handler.recreate(restore, { ledger: this.ledger })
-        : await handler.applyFields(restore, { ledger: this.ledger });
-      const result = { ...base, ...outcome };
-      // A conflict or failure may be resolved later, so only successes are remembered.
+        ? await handler.recreate(restore, context)
+        : await handler.applyFields(restore, context);
+      report(outcome?.[RAW_ERROR]);
+      const result = { ...finalize(restore, outcome || {}, { excludeFields, correlationId }), sanitized: true };
+      // A conflict or failure may be resolved later, so only successes are remembered. The ledger
+      // keeps the finished result, private values already removed, so a replay sends the same.
       if (result.status === 'applied') {
-        // The write is done. Failing to remember it must not turn a success into a failure; a
-        // repeated instruction is then recognized because the values already match.
         await this.ledger.save(restore.recoveryId, result).catch((error) => {
-          result.warning = [result.warning, `The restore ledger could not be saved: ${error.message}`].filter(Boolean).join('. ');
+          report(error);
+          result.warningCode = 'LEDGER_SAVE_FAILED';
         });
       }
       return result;
     } catch (error) {
-      return { ...base, status: 'failed', message: error.message || 'The restore handler threw an error' };
+      report(error);
+      return { ...base, ...failure('HANDLER_EXCEPTION', { error, correlationId }) };
     }
   }
 }
@@ -106,4 +133,7 @@ function pickValues(current, changes, { getPath, hasPath }) {
   return out;
 }
 
-module.exports = { HandlerRegistry, createMemoryLedger, findConflicts, isAlreadyApplied, pickValues, own };
+module.exports = { HandlerRegistry, createMemoryLedger, findConflicts, isAlreadyApplied, pickValues, own, RAW_ERROR };
+
+// Loaded last: private-checks uses nothing from this file, but keeps the require order simple.
+const { finalize, mightRedact } = require('./private-checks');

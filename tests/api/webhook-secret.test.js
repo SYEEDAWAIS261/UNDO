@@ -81,7 +81,8 @@ describe('a webhook signing secret that cannot be decrypted', () => {
     const job = await afterAttempt(request, 1);
     expect(job).toMatchObject({ status: 'queued', attempts: 1, maxAttempts: 8 });
     expect(job.runAt.getTime()).toBeGreaterThan(job.updatedAt.getTime()); // a retry was scheduled
-    expect(job.lastError).toBe("UNDO could not read this webhook's signing secret (KEY_NOT_CONFIGURED). Nothing was sent");
+    // A code and a fixed text (D9). The key's own code is kept in the timeline note below.
+    expect(job.lastError).toBe("WEBHOOK_SECRET_UNAVAILABLE: UNDO could not read this webhook's signing secret. Nothing was sent");
     let stored = await RecoveryRequest.findById(request._id).lean();
     expect(stored.status).toBe('QUEUED');
     expect(stored.lease).toBeUndefined();

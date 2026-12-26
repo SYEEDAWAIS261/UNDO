@@ -1,0 +1,78 @@
+/**
+ * Errors as UNDO may store, log or show them (D9). An error's message can quote anything: a value
+ * from a restore result, a record, an application's own text, a mail server's answer. So only
+ * these are kept: a code (an uppercase word, a database or mail-server number), the error's class,
+ * and the stack frames below its first line, which name files and functions but hold no message.
+ */
+const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const CLASS = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
+const DATABASE_DOWN = new Set(['MongooseServerSelectionError', 'MongoNetworkError', 'MongoServerSelectionError', 'MongoNotConnectedError', 'MongoNetworkTimeoutError']);
+
+/** A code safe to store: the error's own code, a numbered one, or ERROR. */
+export function errorCode(error) {
+  if (!error || typeof error !== 'object') return 'ERROR';
+  if (DATABASE_DOWN.has(error.name)) return 'DATABASE_UNAVAILABLE';
+  if (typeof error.code === 'string' && CODE.test(error.code)) return error.code;
+  if (Number.isInteger(error.code)) return `DB_${error.code}`;
+  if (Number.isInteger(error.responseCode)) return `SMTP_${error.responseCode}`;
+  return 'ERROR';
+}
+
+/** The error's class name, when it is a plain name. */
+export function errorClass(error) {
+  const name = error && typeof error === 'object' ? error.name : undefined;
+  return typeof name === 'string' && CLASS.test(name) ? name : 'Error';
+}
+
+/** Stack frames without the message line. At most 12, each at most 200 characters. */
+export function stackFrames(error) {
+  const stack = error && typeof error === 'object' && typeof error.stack === 'string' ? error.stack : '';
+  return stack.split('\n').filter((line) => /^\s+at /.test(line)).slice(0, 12).map((line) => line.trim().slice(0, 200));
+}
+
+/** The pino serializer for `err`: class, code and frames. The message is never logged. */
+export function logSafe(error) {
+  if (!error || typeof error !== 'object') return { type: 'Error', code: 'ERROR' };
+  const frames = stackFrames(error);
+  const cause = error.cause && typeof error.cause === 'object' ? { causeType: errorClass(error.cause), causeCode: errorCode(error.cause) } : {};
+  return { type: errorClass(error), code: errorCode(error), ...cause, ...(frames.length ? { frames } : {}) };
+}
+
+const JOB_TEXT = {
+  JOB_NO_HANDLER: 'No handler is registered for this job type',
+  JOB_NEVER_FINISHED: 'Earlier attempts never finished. The worker was probably stopped while running it',
+  PRIVACY_CHECK_UNAVAILABLE: 'UNDO could not check which fields are private. Nothing was sent',
+  WEBHOOK_RETRY: 'The webhook delivery did not succeed and will be tried again',
+  WEBHOOK_SECRET_UNAVAILABLE: "UNDO could not read this webhook's signing secret. Nothing was sent",
+  DATABASE_UNAVAILABLE: 'The database could not be reached',
+};
+
+/** The fixed text of a stored job error. */
+export function jobErrorText(code) {
+  if (JOB_TEXT[code]) return JOB_TEXT[code];
+  if (/^SMTP_\d+$/.test(code)) return 'The mail server did not accept the message';
+  if (/^DB_\d+$/.test(code)) return 'A database operation failed';
+  return 'The job failed. The server log has the error class and code';
+}
+
+/** What a failed job stores as lastError: "CODE: fixed text". */
+export function storedJobError(error) {
+  const code = errorCode(error);
+  return `${code}: ${jobErrorText(code)}`;
+}
+
+/**
+ * A stored lastError as the admin pages show it. Rebuilt from its code alone, so text stored by an
+ * older version, or anything else in the field, is never shown.
+ */
+export function shownJobError(stored) {
+  if (typeof stored !== 'string' || !stored) return null;
+  const match = /^([A-Z][A-Z0-9_]{1,63}): /.exec(stored);
+  if (!match) return 'ERROR: Recorded by an older version of UNDO. Its text is not shown';
+  return `${match[1]}: ${jobErrorText(match[1])}`;
+}
+
+/** An error made with a code, for code paths that need to throw one. */
+export function codedError(code) {
+  return Object.assign(new Error(jobErrorText(code)), { code });
+}

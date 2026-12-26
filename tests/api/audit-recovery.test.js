@@ -111,7 +111,9 @@ describe('restore results', () => {
     expect((await Product.findById(doc._id)).price).toBe(1);
     const done = await getRequest(request.id);
     expect(done.status).toBe('SUCCEEDED');
-    expect(JSON.stringify(done.timeline)).toContain('cache offline');
+    // The warning is a fixed sentence: the hook's own error text never leaves the application.
+    expect(JSON.stringify(done.timeline)).toContain('afterRestore step failed');
+    expect(JSON.stringify(done)).not.toContain('cache offline');
   });
 
   it('reports success when the ledger cannot be saved after the write', async () => {

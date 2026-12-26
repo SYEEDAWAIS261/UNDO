@@ -1,6 +1,7 @@
 'use strict';
 
 const crypto = require('node:crypto');
+const { describeError, safeCode } = require('./diagnostics');
 
 /** Transactions need a replica set or a sharded cluster. */
 async function supportsTransactions(connection) {
@@ -92,9 +93,9 @@ function createMongoOutbox({ connection, undo, collection = 'undo_outbox', logge
     try {
       results = (await undo.captureBatch(docs.map((d) => d.event), { throwOnError: true })).results;
     } catch (error) {
-      if (!isPermanent(error)) { await postpone(docs[0], error.message); return null; }
+      if (!isPermanent(error)) { await postpone(docs[0], describeError(error)); return null; }
       // One malformed item fails the whole request. Sent one by one, only that item is set aside.
-      if (docs.length === 1) { await reject(docs[0], error.message); return 0; }
+      if (docs.length === 1) { await reject(docs[0], describeError(error)); return 0; }
       let sent = 0;
       for (const doc of docs) {
         const count = await deliver([doc]);
@@ -110,10 +111,11 @@ function createMongoOutbox({ connection, undo, collection = 'undo_outbox', logge
         await finish(doc, { $set: { status: 'sent', sentAt: new Date(), eventId: result.event?.id }, $unset: { event: '' } });
         sent += 1;
       } else if (result?.error?.code === 'CONCURRENT_UPDATE') {
-        await postpone(doc, result.error.message);
+        await postpone(doc, 'CONCURRENT_UPDATE');
         return null;
       } else {
-        await reject(doc, result?.error?.message || 'Rejected');
+        // The code only: the server's message can quote the item's own field names or values.
+        await reject(doc, safeCode(result?.error?.code, 'REJECTED'));
       }
     }
     return sent;
@@ -141,7 +143,7 @@ function createMongoOutbox({ connection, undo, collection = 'undo_outbox', logge
     add,
     flush,
     start(intervalMs = 1000) {
-      timer ||= setInterval(() => flush().catch((e) => logger.error?.(`[undo] Outbox error: ${e.message}`)), intervalMs);
+      timer ||= setInterval(() => flush().catch((e) => logger.error?.(`[undo] Outbox error: ${describeError(e)}`)), intervalMs);
       timer.unref?.();
     },
     async stop() { clearInterval(timer); timer = null; await running; },

@@ -36,7 +36,7 @@ export default function ProjectSettings() {
       <SettingsForm title="History and privacy" schema={history} values={{ retentionDays: s.retentionDays, excludedFields: s.excludedFields.join('\n') }} toBody={(v) => ({ retentionDays: v.retentionDays, excludedFields: splitLines(v.excludedFields) })}>{(form) => (
         <>
           <Field form={form} name="retentionDays" label="Keep history for (days)" type="number" min={1} numeric hint="Older changes are deleted permanently. Your plan sets the maximum." />
-          <Field form={form} name="excludedFields" label="Never record these fields" as="textarea" rows={4} placeholder={'costPrice\ncustomer.phone'} hint="One per line. A plain name matches at any depth. A path with dots matches that field only. Passwords, tokens, API keys and card data are always removed. This applies to new changes." />
+          <Field form={form} name="excludedFields" label="Never record these fields" as="textarea" rows={4} placeholder={'costPrice\ncustomer.phone'} hint="One per line. A plain name matches at any depth. A path with dots matches that field only. Passwords, tokens, API keys and card data are always removed. New changes are recorded without these fields. History views and restores also hide them in older changes, and keep hiding them if you remove them here later. Stored history, archives and backups still contain earlier values: this is not deletion." />
         </>
       )}</SettingsForm>
       <SettingsForm title="Recovery" schema={recovery} values={{ approval: s.approval, allowApiApproval: s.allowApiApproval, requireStepUpForApproval: s.requireStepUpForApproval }}>{(form) => (

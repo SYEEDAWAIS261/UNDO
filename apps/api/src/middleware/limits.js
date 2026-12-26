@@ -28,7 +28,7 @@ function storeFailed(mode, name, error, log) {
   if (state.failing) return;
   state.failing = true;
   log.warn(
-    { limiter: name, mode, err: { name: error.cause?.name || error.name, message: String(error.cause?.message || error.message).slice(0, 200) } },
+    { limiter: name, mode, err: error.cause || error },
     mode === 'closed'
       ? 'Rate-limit store unavailable: sign-in and account requests are refused with 503 until it recovers'
       : 'Rate-limit store unavailable: requests continue without rate limiting until it recovers',

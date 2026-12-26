@@ -16,7 +16,9 @@ const ACTIVE = ['PENDING_APPROVAL', 'QUEUED', 'EXECUTING'];
 function Outcome({ r }) {
   const again = <Link to={`/app/recovery/new?eventId=${r.eventId}${r.mode === 'record' ? `&mode=record&target=${r.target}` : ''}`}>Open a new preview</Link>;
   switch (r.status) {
-    case 'SUCCEEDED': return <Note tone="good">Your application wrote {r.mode === 'recreate' ? 'the record' : plural(r.fields.length, 'field')} and UNDO verified the result. <Link to={`/app/events/${r.resultEventId}`}>See the new history entry</Link></Note>;
+    case 'SUCCEEDED': return r.skippedFields?.length
+      ? <Note tone="warn"><strong>Restored with skipped fields.</strong> This was not a complete restore: your application calculates {plural(r.skippedFields.length, 'field')} instead of storing {r.skippedFields.length === 1 ? 'it' : 'them'}, so {r.skippedFields.length === 1 ? 'it was' : 'they were'} not written. Everything else was written and verified. <Link to={`/app/events/${r.resultEventId}`}>See the new history entry</Link></Note>
+      : <Note tone="good">Your application wrote {r.mode === 'recreate' ? 'the record' : plural(r.fields.length, 'field')} and UNDO verified the result. <Link to={`/app/events/${r.resultEventId}`}>See the new history entry</Link></Note>;
     case 'CONFLICT': return <Note tone="warn"><strong>Nothing was written.</strong> {r.error.message}. {again}</Note>;
     case 'FAILED': return <Note tone="bad">{r.error.message}. {again}</Note>;
     case 'QUEUED': return <Note>Approved. Waiting for your application to pick it up.</Note>;
@@ -55,6 +57,12 @@ export default function RestoreResult() {
             </>}><span className="row-flex"><Status type="recovery" value={r.status} /><DemoChip show={r.isDemo} /></span></PageHead>
           <div className="sections">
             <div role="status" aria-live="polite"><Outcome r={r} /></div>
+            {r.skippedFields?.length > 0 && <Panel title="Skipped fields"><div className="panel-body">
+              <p>Not written, because your application calculates these fields instead of storing them.</p>
+              <ul className="mb-0">{r.skippedFields.map((f) => <li key={f.field}><code>{f.field}</code></li>)}</ul>
+              {r.notices?.includes('CALCULATED_FIELD_STORED') && <p className="mt-2 mb-0">One of them is stored in your database anyway. UNDO did not change it.</p>}
+            </div></Panel>}
+            {r.verification?.some((v) => v.by === 'application') && <Note>Some values are kept private by your application. It checked them itself and reported that they are correct; UNDO did not see them. Verified by your application: {r.verification.filter((v) => v.by === 'application').map((v) => v.field).join(', ')}.</Note>}
             {waiting && needsTwoFactor && <Note tone="warn">This project asks approvers for a code from their authenticator app. <Link to="/app/security">Turn on two-factor authentication</Link> to approve, or ask another approver.</Note>}
             {waiting && !mayApprove && !needsTwoFactor && <Note>Waiting for approval. Who can approve: {approvalLabel(r.approval).toLowerCase()}.</Note>}
             <div className="split">

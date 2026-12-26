@@ -1,7 +1,11 @@
 'use strict';
 
 const crypto = require('node:crypto');
-const { serialize, diff } = require('@undo/shared');
+const { serialize, diff, redact } = require('@undo/shared');
+const { storedState } = require('./mongoose-state');
+const { describeError } = require('./diagnostics');
+
+const warnedTransform = new WeakSet();
 const { timestampField } = require('./mongoose-handler');
 const { runInTransaction, supportsTransactions } = require('./mongo-store');
 
@@ -19,8 +23,20 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
   const ignored = new Set(['_id', '__v', 'updatedAt', ...ignoreFields]);
   let transactional;
 
+  // History records the stored state. A toObject transform is ignored, so data it used to hide
+  // from toObject() is now visible to UNDO unless it is excluded. Said once per schema.
+  const transform = model.schema.get('toObject')?.transform;
+  if (typeof transform === 'function' && !warnedTransform.has(model.schema)) {
+    warnedTransform.add(model.schema);
+    undo?.logger?.warn?.(`[undo] The "${resource}" schema has a toObject transform. UNDO records stored data and ignores it. Exclude any field the transform hides (excludeFields or ignoreFields).`);
+  }
+  // A label is shown everywhere a record is named. It is not sent when it comes from a field that
+  // is excluded or ignored, because it would reveal that field's value.
+  const labelIsPrivate = Boolean(labelField) && (ignored.has(labelField) || ignored.has(labelField.split('.')[0])
+    || redact(setLabel(labelField), undo?.excludeFields || []).redacted.length > 0);
+
   const snapshot = (doc) => {
-    const record = doc.toObject({ depopulate: true, flattenMaps: true });
+    const record = storedState(doc);
     // Removed before serializing, so a binary field can be tracked around by ignoring it.
     for (const field of ignored) delete record[field];
     return serialize(record);
@@ -28,7 +44,7 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
   const describe = (doc, operation, states, context) => ({
     resource,
     resourceId: String(doc._id),
-    ...(labelField && doc.get(labelField) ? { resourceLabel: String(doc.get(labelField)) } : {}),
+    ...(labelField && !labelIsPrivate && doc.get(labelField) ? { resourceLabel: String(doc.get(labelField)), resourceLabelField: labelField } : {}),
     operation,
     ...states,
     ...(context.actor ? { actor: context.actor } : {}),
@@ -47,7 +63,7 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
     if (!diff(event.after, stored).length) return;
     const { operation: _operation, after, before: _before, ...rest } = event;
     await undo.captureUpdate({ ...rest, before: after, after: stored, status: 'COMMITTED', metadata: { ...event.metadata, changedBy: 'save hook' } })
-      .catch((error) => undo.logger?.warn?.(`[undo] Changes made by a save hook were not recorded: ${error.message}`));
+      .catch((error) => undo.logger?.warn?.(`[undo] Changes made by a save hook were not recorded: ${describeError(error)}`));
   }
 
   /**
@@ -147,6 +163,15 @@ function createMongooseTracker({ undo, model, resource, outbox, labelField, igno
       return { count: docs.length, bulkId };
     },
   };
+}
+
+/** { a: { b: 'x' } } for "a.b": a probe that redact() can check against excludeFields. */
+function setLabel(path) {
+  const out = {};
+  let node = out;
+  const parts = path.split('.');
+  parts.forEach((part, i) => { node[part] = i === parts.length - 1 ? 'x' : {}; node = node[part]; });
+  return out;
 }
 
 module.exports = { createMongooseTracker };

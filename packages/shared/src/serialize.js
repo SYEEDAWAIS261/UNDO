@@ -51,9 +51,12 @@ function serialize(value, path = '', depth = 0, seen = new Set()) {
       });
     }
     if (value instanceof Map) return serialize(Object.fromEntries(value), path, depth + 1, seen);
+    // A Mongoose document: what is stored, never virtuals, getters or the schema's transform.
     if (typeof value.toObject === 'function') {
-      return serialize(value.toObject({ depopulate: true }), path, depth + 1, seen);
+      return serialize(value.toObject({ virtuals: false, getters: false, transform: false, depopulate: true, flattenMaps: true }), path, depth + 1, seen);
     }
+    // Other libraries' objects. Kept for compatibility: toJSON() may return presentation values,
+    // so pass plain stored data where it matters (see docs: Field tracking).
     if (typeof value.toJSON === 'function') return serialize(value.toJSON(), path, depth + 1, seen);
 
     const out = {};

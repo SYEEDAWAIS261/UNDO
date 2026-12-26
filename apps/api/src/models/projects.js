@@ -15,6 +15,12 @@ export const Project = define('Project', {
   settings: {
     retentionDays: { type: Number, required: true, min: 1 },
     excludedFields: { type: [String], default: [] },
+    /**
+     * Every path that was ever in excludedFields. Only ever grows: removing a path from the
+     * setting must not show or restore history that was hidden while it was excluded.
+     * Written only by the atomic settings update in project.service.js.
+     */
+    historicalExcludedFields: { type: [String], default: [] },
     recovery: {
       /** Who may approve: owners only, any member, or someone other than the requester. */
       approval: { type: String, enum: ['owner', 'member', 'two_person'], default: 'owner' },

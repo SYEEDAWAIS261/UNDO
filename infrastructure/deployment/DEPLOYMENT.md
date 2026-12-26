@@ -60,6 +60,9 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 - [ ] A lawyer completed the privacy policy and the terms. The included texts are drafts.
 - [ ] Prices and limits are right in **Platform administration → Plans**. No payment provider is connected.
 
+- Retention archives (`ARCHIVE_DIR`) and backups keep history as it was recorded, private values included. See BACKUP-AND-RECOVERY.md.
+- When upgrading, deploy the UNDO server before upgrading SDKs in customer applications (see the guide Restore handlers, Compatibility).
+
 ## Operation
 
 **Indexes** are created when the API starts. For a large existing database run `npm run indexes -w @undo/api` before the release.

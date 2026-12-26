@@ -7,6 +7,8 @@ import { API, call, createProject, createUser, linkFromOutbox, newEmail, PASSWOR
 
 const dialog = (page) => page.getByRole('dialog');
 const row = (page, text) => page.getByRole('row').filter({ hasText: text });
+/** The form on the reset page: never the sign-in form, which can still be on screen for a moment. */
+const resetForm = (page) => page.locator('form').filter({ has: page.getByRole('button', { name: 'Send reset link' }) });
 const panel = (page, title) => page.locator('section.panel').filter({ has: page.getByRole('heading', { name: title, exact: true }) });
 
 test('every internal link leads to a real page', async ({ page }) => {
@@ -50,8 +52,14 @@ test('contact, forgotten password and confirmation link', async ({ page }) => {
 
   await page.goto('/login');
   await page.getByRole('link', { name: 'Forgot your password?' }).click();
-  await page.getByLabel('Email address').fill(user.email);
-  await page.getByRole('button', { name: 'Send reset link' }).click();
+  // The address changes at once, but the sign-in page stays on screen until the next page is ready,
+  // and it has an "Email address" field too (CI filled that one). So the field is looked up inside
+  // the reset form, which cannot match the page being left, and is checked before sending.
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+  const resetEmail = resetForm(page).getByLabel('Email address');
+  await resetEmail.fill(user.email);
+  await expect(resetEmail).toHaveValue(user.email);
+  await resetForm(page).getByRole('button', { name: 'Send reset link' }).click();
   await expect(page.getByText('If an account uses this address')).toBeVisible();
   await page.goto(await linkFromOutbox(user.email));
   await page.getByLabel('New password', { exact: true }).fill('Short1');
@@ -64,6 +72,25 @@ test('contact, forgotten password and confirmation link', async ({ page }) => {
   await expect(page.getByText('You were signed out on every device')).toBeVisible();
   await signIn(page, user, 'Brand-new-pass-9');
   expect(problems).toEqual([]);
+});
+
+test('on a slow device the reset form sends the address that was typed, not an empty one', async ({ page }) => {
+  // CI found the sign-in page still on screen right after "Forgot your password?" while the next
+  // page loads; a slower processor makes that moment long enough to type into. Chrome is slowed 4x.
+  const user = await createUser('Slow Reset');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 4 });
+  await page.goto('/login');
+  await page.getByRole('link', { name: 'Forgot your password?' }).click();
+  await expect(page.getByRole('heading', { name: 'Reset your password' })).toBeVisible();
+  const resetEmail = resetForm(page).getByLabel('Email address');
+  await resetEmail.fill(user.email);
+  await expect(resetEmail).toHaveValue(user.email);
+  await resetForm(page).getByRole('button', { name: 'Send reset link' }).click();
+  await expect(page.getByText('If an account uses this address')).toBeVisible();
+  // The address reached the server: a reset link was written for exactly this person.
+  const messages = await call(`/dev/outbox?to=${encodeURIComponent(user.email)}`, { method: 'GET' });
+  expect(messages.some((m) => /reset-password\?token=/.test(m.text))).toBe(true);
 });
 
 test('an unconfirmed person is told what to do and can ask for a new link', async ({ page }) => {
@@ -116,7 +143,7 @@ test('project settings, keys, handlers, webhook and rules are saved', async ({ p
   await expect(page.getByLabel('Let API keys approve their own restores')).toBeChecked();
 
   await page.goto(`${base}/credentials`);
-  await page.getByRole('button', { name: 'New key' }).click();
+  await page.getByRole('button', { name: 'New key', exact: true }).click();
   await dialog(page).getByLabel('Name').fill('Staging server');
   await dialog(page).getByLabel('Expires').selectOption('30');
   await dialog(page).getByRole('button', { name: 'Create key' }).click();
@@ -313,7 +340,7 @@ test('API key permissions: presets, a custom choice, older keys, narrowing rotat
   await expect(row(page, 'Default key')).not.toContainText('Approve restores');
 
   // The recommended preset is chosen unless the owner picks another.
-  await page.getByRole('button', { name: 'New key' }).click();
+  await page.getByRole('button', { name: 'New key', exact: true }).click();
   await dialog(page).getByLabel('Name').fill('Backend');
   await expect(dialog(page).getByLabel('Application connector (recommended)')).toBeChecked();
   await dialog(page).getByRole('button', { name: 'Create key' }).click();
@@ -325,7 +352,7 @@ test('API key permissions: presets, a custom choice, older keys, narrowing rotat
   await expect(row(page, 'Backend')).not.toContainText('Read history');
 
   // Custom: nothing chosen cannot be saved; Approve restores warns while the project does not allow it.
-  await page.getByRole('button', { name: 'New key' }).click();
+  await page.getByRole('button', { name: 'New key', exact: true }).click();
   await dialog(page).getByLabel('Name').fill('Automation');
   await dialog(page).getByLabel('Custom').check();
   await expect(dialog(page).getByText('Choose at least one permission.')).toBeVisible();
@@ -364,7 +391,8 @@ test('API key permissions: presets, a custom choice, older keys, narrowing rotat
   await expect(page.getByRole('row').filter({ hasText: 'Backend' }).filter({ hasText: 'Revoked' })).toHaveCount(1);
   const narrow = new Undo({ projectId: project.id, publicKey: backend.UNDO_PUBLIC_KEY, secretKey: backend.UNDO_SECRET_KEY, baseUrl: API, maxRetries: 0 });
   await expect(narrow.ping()).rejects.toMatchObject({ code: 'CREDENTIAL_REVOKED' });
-  await page.getByRole('button', { name: 'New key' }).click();
+  // exact: role names match parts of words, and "Create new key" may still be closing on the page.
+  await page.getByRole('button', { name: 'New key', exact: true }).click();
   await dialog(page).getByLabel('Name').fill('Recorder');
   await dialog(page).getByRole('button', { name: 'Create key' }).click();
   const recorder = await keysFrom(page);
@@ -577,9 +605,9 @@ test('platform administration changes real data', async ({ page }) => {
   await project.undo.ping();
 
   await page.goto('/admin/jobs');
-  await row(page, 'Broken on purpose').getByRole('button', { name: 'Run again' }).click();
+  await row(page, 'Recorded by an older version of UNDO').getByRole('button', { name: 'Run again' }).click();
   await toast(page, 'The job will run again');
-  await expect(row(page, 'Broken on purpose')).toHaveCount(0);
+  await expect(row(page, 'Recorded by an older version of UNDO')).toHaveCount(0);
 
   await page.goto('/admin/plans');
   await page.getByRole('button', { name: 'Edit Pro' }).click();

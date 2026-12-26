@@ -17,7 +17,7 @@ const { z } = v;
 const id = v.idParam;
 const both = 'user-or-credential';
 
-const capturedResult = (project, { event, ...rest }) => ({ ...(event ? { event: events.serializeEvent(event, project) } : {}), ...rest });
+const capturedResult = (project, { event, ...rest }) => ({ ...(event ? { event: events.serializeEvent(event, project, { own: true }) } : {}), ...rest });
 
 /** For record endpoints a user names the project; an API key always uses its own. */
 async function projectFromQuery(auth, projectId) {
@@ -32,7 +32,9 @@ const settleRoute = (action, summary) => ({
     const { doc, project } = await requireOwned(auth, Event, params.id, 'event:settle', 'Event');
     const settled = await events.settleEvent(doc, action, body.reason);
     if (auth.type === 'user') await audit({ action: `event.${action}`, auth, project: project._id, target: doc.publicId, req });
-    return events.serializeEvent(settled, project);
+    // The application answers for its own change; a person sees the label only where it may be shown.
+    if (auth.type !== 'user') return events.serializeEvent(settled, project, { own: true });
+    return events.settledView(settled, project);
   },
 });
 
@@ -93,7 +95,7 @@ export const historyRoutes = [
     method: 'get', path: '/events/:id', auth: both, scopes: ['history:read'], tag: 'Events', summary: 'One event with its changes', params: id,
     handler: async ({ auth, params }) => {
       const { doc, project, role } = await requireOwned(auth, Event, params.id, 'event:read', 'Event');
-      return { ...events.serializeEvent(doc, project, { detail: true }), role };
+      return { ...(await events.eventDetail(doc, project)), role };
     },
   },
   {
@@ -143,11 +145,13 @@ export const historyRoutes = [
       const [rows, total] = await Promise.all([
         RecoveryRequest.find(filter).sort({ createdAt: -1 }).skip((query.page - 1) * query.limit).limit(query.limit), RecoveryRequest.countDocuments(filter),
       ]);
+      // Labels are shown only where privacy was checked. If it cannot be, every label is hidden.
+      const privacy = await recovery.privacyForRequests(rows);
       const items = await Promise.all(rows.map(async (r) => {
         const entry = scope.byId.get(String(r.project));
-        return { ...(await recovery.serializeRequest(r, entry?.project)), role: entry?.role };
+        return { ...(await recovery.serializeRequest(r, entry?.project, { privacy: privacy.get(r) })), role: entry?.role };
       }));
-      return reply(items, { page: query.page, limit: query.limit, total });
+      return reply(items, { page: query.page, limit: query.limit, total, ...(privacy.degraded ? { privacyDegraded: true } : {}) });
     },
   },
   {
@@ -232,7 +236,8 @@ export const historyRoutes = [
       const requests = await RecoveryRequest.find({ incident: doc._id }).sort({ createdAt: -1 }).select('batchId status').lean();
       return {
         ...serializeIncident(doc, project), role,
-        events: records.map(({ event, changes }) => ({ ...events.serializeEvent(event, project, { detail: true }), changesInIncident: changes })),
+        // Values and labels only where privacy was checked; otherwise safe metadata alone.
+        ...(await events.incidentEventsView(records, project)),
         eventsTruncated: truncated,
         suggestions: suggestRecovery(doc, records.map((r) => r.event)),
         recoveries: { total: requests.length, succeeded: requests.filter((r) => r.status === 'SUCCEEDED').length, latestBatchId: requests[0]?.batchId || null },
@@ -292,14 +297,34 @@ export const historyRoutes = [
       while (claimed.length < 10) {
         const request = await recovery.leaseRequest({ project: project._id });
         if (!request) break;
-        claimed.push({ ...recovery.restoreInstruction(request, project), leaseId: request.lease.id });
+        // Checked once more before anything is sent. If privacy cannot be checked, the restore goes
+        // back to the queue and nothing more is handed out now.
+        let prepared;
+        try {
+          prepared = await recovery.prepareInstruction(request, project);
+        } catch (error) {
+          await recovery.releaseLease(request, 'Waiting: UNDO could not check which fields are private');
+          if (error.code === 'PRIVACY_CHECK_UNAVAILABLE') break;
+          throw error;
+        }
+        if (prepared.refusal) { await recovery.failRequest(request, project, prepared.refusal.code, prepared.refusal.message); continue; }
+        claimed.push({ ...prepared.instruction, leaseId: request.lease.id });
       }
       return claimed;
     },
   },
   {
     method: 'post', path: '/integrations/restores/:id/result', auth: 'credential', scopes: ['restores:handle'], tag: 'Integrations', summary: 'Report the result of a restore', params: id,
-    body: z.object({ leaseId: z.string().max(100), result: z.object({ status: z.enum(['applied', 'conflict', 'failed', 'unsupported']) }).loose() }),
+    description: 'Current SDKs also send `skippedFields` (fields the application calculates and did not write), `redactedFields` (paths removed from the report for privacy) and `privateChecks` (true/false results for evidence that was removed). See the guide Restore handlers. A 503 `PRIVACY_CHECK_UNAVAILABLE` means the result could not be checked yet: send it again later; nothing was decided.',
+    body: z.object({
+      leaseId: z.string().max(100),
+      result: z.object({
+        status: z.enum(['applied', 'conflict', 'failed', 'unsupported']),
+        skippedFields: z.array(z.object({ field: z.string().max(512), reason: z.enum(['calculated', 'not_stored']) }).loose()).max(500).optional(),
+        redactedFields: z.array(z.string().max(512)).max(500).optional(),
+        privateChecks: z.array(z.object({ field: z.string().max(512), check: z.enum(['equals_requested', 'absent', 'unchanged']), ok: z.boolean() })).max(1500).optional(),
+      }).loose(),
+    }),
     handler: async ({ auth, params, body }) => {
       const { doc, project } = await requireOwned(auth, RecoveryRequest, params.id, 'event:read', 'Restore request');
       if (doc.status === 'EXECUTING' && doc.lease?.id !== body.leaseId) throw conflict('LEASE_LOST', 'Another worker took over this restore');

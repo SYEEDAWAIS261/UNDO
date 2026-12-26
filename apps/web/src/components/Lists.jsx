@@ -60,5 +60,5 @@ export const Operation = ({ value }) => <span className={`op ${value}`}>{OPERATI
 export const recordPath = (e) => `/app/records/${e.projectId}/${encodeURIComponent(e.resource)}/${encodeURIComponent(e.resourceId)}`;
 export function RecordName({ item, to }) {
   const name = item.resourceLabel || item.resourceId;
-  return <>{to ? <Link to={to}>{name}</Link> : <strong style={{ fontWeight: 600 }}>{name}</strong>}<span className="sub">{item.resource}{item.resourceLabel ? ` ${item.resourceId}` : ''}</span></>;
+  return <>{to ? <Link to={to}>{name}</Link> : <strong style={{ fontWeight: 600 }}>{name}</strong>}<span className="sub">{item.resource}{item.resourceLabel ? ` ${item.resourceId}` : ''}{item.labelHidden ? ', name hidden: marked private' : ''}</span></>;
 }
