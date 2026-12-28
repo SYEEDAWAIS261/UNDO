@@ -1,7 +1,7 @@
 // Starts the real server process with wrong production settings. It has to refuse, and say why.
 import { spawn } from 'node:child_process';
 import net from 'node:net';
-import { describe, expect, it } from 'vitest';
+import { afterAll, describe, expect, it } from 'vitest';
 
 const good = {
   NODE_ENV: 'production', PORT: '4779', LOG_LEVEL: 'info', APP_URL: 'https://undo.example.com',
@@ -9,12 +9,21 @@ const good = {
   JWT_SECRET: 'x'.repeat(40), ENCRYPTION_KEY: 'ab'.repeat(32),
   ALLOW_PRIVATE_WEBHOOKS: 'false', SMTP_URL: '', CORS_ORIGINS: '',
 };
+// Every server started here is stopped: when it has not refused within STOP_AFTER_MS (well inside
+// the test's own time limit), and after the file in any case, so none is ever left running.
+const STOP_AFTER_MS = 15_000;
+const running = new Set();
+const stop = (child) => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL'); };
+afterAll(() => { for (const child of running) stop(child); });
 const start = (overrides) => new Promise((resolve) => {
   const child = spawn(process.execPath, ['apps/api/src/server.js'], { env: { PATH: process.env.PATH, ...good, ...overrides } });
+  running.add(child);
   let output = '';
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; stop(child); }, STOP_AFTER_MS);
   child.stdout.on('data', (c) => { output += c; });
   child.stderr.on('data', (c) => { output += c; });
-  child.on('close', (code) => resolve({ code, output }));
+  child.on('close', (code) => { clearTimeout(timer); running.delete(child); resolve({ code, output, timedOut }); });
 });
 
 describe('production refuses to start', () => {
@@ -53,14 +62,18 @@ describe('production refuses to start', () => {
   });
 
   it('logs a fixed description when the port is taken', async () => {
-    const blocker = net.createServer().listen(4781, '0.0.0.0');
-    await new Promise((resolve) => { blocker.once('listening', resolve); });
+    // Held the way the API listens (no address: every interface, IPv6 and IPv4), so the API's own
+    // listen collides on every system. Holding only 0.0.0.0 lets it start on Windows.
+    const blocker = net.createServer().listen(4781);
+    // Fails at once, rather than waiting for the time limit, when the port is not free to begin with.
+    await new Promise((resolve, reject) => { blocker.once('listening', resolve); blocker.once('error', reject); });
     try {
-      const { code, output } = await start({ MONGODB_URI: process.env.TEST_MONGODB_URI.replace('/?', '/undo_test_port?'), PORT: '4781' });
+      const { code, output, timedOut } = await start({ MONGODB_URI: process.env.TEST_MONGODB_URI.replace('/?', '/undo_test_port?'), PORT: '4781' });
+      expect(timedOut).toBe(false); // it refused by itself, rather than being stopped
       expect(code).not.toBe(0);
       expect(output).toContain('Could not start the HTTP server: The port is already in use');
       expect(output).toContain('"code":"EADDRINUSE"');
-    } finally { blocker.close(); }
+    } finally { await new Promise((resolve) => { blocker.close(resolve); }); }
   });
 
   // Needs a MongoDB that is not a replica set: TEST_STANDALONE_URI=mongodb://127.0.0.1:27018/x
