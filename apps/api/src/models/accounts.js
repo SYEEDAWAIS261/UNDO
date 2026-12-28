@@ -155,19 +155,36 @@ export const Notification = define('Notification', {
    * label and the label is added when it is read, so a label that becomes private is hidden.
    */
   subject: { _id: false, resource: String, resourceId: String },
+  /** Present when the same notice may be sent again after a retry: one per person and key. */
+  dedupeKey: String,
   readAt: Date,
   isDemo: { type: Boolean, default: false },
-}, { indexes: [[{ user: 1, createdAt: -1 }], [{ user: 1, readAt: 1 }], [{ createdAt: 1 }, { expireAfterSeconds: 180 * 86400 }]] });
+}, {
+  indexes: [
+    [{ user: 1, createdAt: -1 }], [{ user: 1, readAt: 1 }], [{ createdAt: 1 }, { expireAfterSeconds: 180 * 86400 }],
+    [{ user: 1, dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $exists: true } } }],
+  ],
+});
 
 /** Every email, with what really happened to it. NOT_SENT means no SMTP server is configured. */
 export const EmailMessage = define('EmailMessage', {
   to: { type: String, required: true, index: true },
   subject: { type: String, required: true },
   text: String,
-  status: { type: String, enum: ['QUEUED', 'SENT', 'FAILED', 'NOT_SENT'], default: 'QUEUED' },
+  /** HELD: queued while email worked, then reached a process with EMAIL_DISABLED or no SMTP_URL. */
+  status: { type: String, enum: ['QUEUED', 'SENT', 'FAILED', 'NOT_SENT', 'HELD'], default: 'QUEUED' },
   error: String,
   sentAt: Date,
-}, { indexes: [[{ createdAt: 1 }, { expireAfterSeconds: 14 * 86400 }]] });
+  heldAt: Date,
+  /** Present when the same email may be asked for again after a retry: one message per key. */
+  dedupeKey: String,
+}, {
+  indexes: [
+    [{ createdAt: 1 }, { expireAfterSeconds: 14 * 86400 }],
+    [{ dedupeKey: 1 }, { unique: true, partialFilterExpression: { dedupeKey: { $exists: true } } }],
+    [{ status: 1, heldAt: 1 }, { partialFilterExpression: { status: 'HELD' } }],
+  ],
+});
 
 export const ContactMessage = define('ContactMessage', {
   name: { type: String, required: true },

@@ -55,7 +55,10 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
+      # Test commands: failpoints simulate writes that a majority does not confirm in time.
       - run: docker compose up -d --wait mongo
+        env:
+          MONGO_TEST_COMMANDS: '1'
       - name: Standalone MongoDB (for the test that the API refuses one)
         run: |
           docker run -d --name mongo-standalone -p 127.0.0.1:27018:27017 mongo:7.0

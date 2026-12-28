@@ -10,6 +10,7 @@ import { Operation, recordPath, RecordName, Time } from '../../components/Lists.
 import { ChangeSummary } from '../../components/Values.jsx';
 import { DemoChip, Status } from '../../components/Status.jsx';
 import { describeWindow, formatDate, plural, sentence } from '../../utils/format.js';
+import { useIdempotencyKey } from '../../utils/idempotency.js';
 
 const ACTIONS = { acknowledge: ['Acknowledge', 'acknowledged'], investigate: ['Mark as investigating', 'investigating'], resolve: ['Resolve', 'resolved'], dismiss: ['Dismiss as expected', 'dismissed'] };
 
@@ -22,9 +23,11 @@ export default function IncidentDetail() {
   const [note, setNote] = useState('');
   const [restoring, setRestoring] = useState(false);
   const update = useAct(() => api.post(`/incidents/${id}/${action}`, note.trim() ? { note: note.trim() } : {}), { success: 'The incident was updated', onSuccess: () => { setAction(null); setNote(''); } });
-  const restore = useAct((eventIds) => api.post(`/incidents/${id}/restore`, { eventIds }), {
+  const restoreKey = useIdempotencyKey();
+  // The same records asked for again (after an error) reuse the key, so the server returns the first batch.
+  const restore = useAct((eventIds) => api.post(`/incidents/${id}/restore`, { eventIds, idempotencyKey: restoreKey.keyFor([id, [...eventIds].sort()]) }), {
     success: (r) => `${plural(r.requested, 'restore')} requested${r.skipped.length ? `. ${r.skipped.length} skipped: ${r.skipped[0].message}` : ''}`,
-    onSuccess: (r) => { setRestoring(false); if (r.requested) navigate(`/app/recovery?batchId=${r.batchId}`); },
+    onSuccess: (r) => { restoreKey.done(); setRestoring(false); if (r.requested) navigate(`/app/recovery?batchId=${r.batchId}`); },
   });
 
   return (

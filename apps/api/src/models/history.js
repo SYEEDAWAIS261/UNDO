@@ -147,9 +147,24 @@ export const RecoveryRequest = define('RecoveryRequest', {
     [{ activeKey: 1 }, { unique: true, partialFilterExpression: { activeKey: { $exists: true } } }],
     [{ project: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } }],
     [{ project: 1, batchId: 1 }, { sparse: true }],
+    // Approving or cancelling a batch looks it up by its id alone.
+    [{ batchId: 1, status: 1 }, { partialFilterExpression: { batchId: { $exists: true } } }],
     [{ status: 1, expiresAt: 1 }],
   ],
 });
+
+/**
+ * The idempotency key of one request to restore an incident's records. Made before any restore
+ * request, so it exists even when every record is skipped. It names the batch and holds a digest
+ * of what was asked: the same key with other input is refused, also when both arrive at once.
+ */
+export const BatchReservation = define('BatchReservation', {
+  project: ref('Project', { required: true }),
+  incident: ref('Incident', { required: true }),
+  keyDigest: { type: String, required: true },
+  inputDigest: { type: String, required: true },
+  batchId: { type: String, required: true },
+}, { indexes: [[{ project: 1, incident: 1, keyDigest: 1 }, { unique: true }]] });
 
 export const Incident = define('Incident', {
   publicId: publicIdField('inc'),
@@ -170,6 +185,8 @@ export const Incident = define('Incident', {
   firstEventAt: Date,
   lastEventAt: Date,
   idempotencyKey: String,
+  /** True until the "incident opened" notice was sent: a retry that finds it sends it then. */
+  notifyPending: Boolean,
   timeline: [{ _id: false, at: { type: Date, default: Date.now }, action: String, by: String, note: String }],
   isDemo: { type: Boolean, default: false },
 }, {

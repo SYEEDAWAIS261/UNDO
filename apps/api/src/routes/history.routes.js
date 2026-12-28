@@ -5,7 +5,7 @@ import { projectScope, requireOwned, requireProject } from '../services/access.s
 import * as events from '../services/event.service.js';
 import * as recovery from '../services/recovery.service.js';
 import { planRecovery, presentPlan } from '../services/recovery-plan.service.js';
-import { incidentRecords, notifyIncident, serializeIncident, suggestRecovery } from '../services/detection.service.js';
+import { incidentRecords, notifyIfPending, serializeIncident, suggestRecovery } from '../services/detection.service.js';
 import { exportEvents } from '../services/analytics.service.js';
 import { assertPlanFeature } from '../services/usage.service.js';
 import { audit } from '../services/audit.service.js';
@@ -178,12 +178,21 @@ export const historyRoutes = [
   },
   {
     method: 'post', path: '/recovery/batches/:id/approve', auth: 'user', tag: 'Recovery', summary: 'Approve every waiting restore of a batch', params: id,
-    description: 'Restores requested from an incident form a batch. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.',
+    description: 'Restores requested from an incident form a batch. Sent again after every waiting restore was handled (for example after `503 WRITE_NOT_CONFIRMED`), it answers with zero counts and `alreadyHandled`, the number of the batch\'s restores that are no longer waiting. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.',
     handler: async ({ auth, params, req }) => {
-      const requests = await RecoveryRequest.find({ batchId: params.id, status: 'PENDING_APPROVAL' }).limit(1000);
-      if (!requests.length) throw notFound('Waiting batch');
+      const waiting = await RecoveryRequest.find({ batchId: params.id, status: 'PENDING_APPROVAL' }).limit(1000);
       const summary = { approved: 0, conflicts: 0, failed: [] };
-      const { project, role } = await requireOwned(auth, RecoveryRequest, requests[0].publicId, 'event:read', 'Waiting batch');
+      if (!waiting.length) {
+        // A batch whose restores were all handled, perhaps by this same request sent before: not an
+        // error. Its existence is shown only to someone who may see its project.
+        const any = await RecoveryRequest.findOne({ batchId: params.id }).select('publicId project').lean();
+        if (!any) throw notFound('Waiting batch');
+        const { project } = await requireOwned(auth, RecoveryRequest, any.publicId, 'event:read', 'Waiting batch');
+        return { ...summary, alreadyHandled: await RecoveryRequest.countDocuments({ project: project._id, batchId: params.id }) };
+      }
+      const { project, role } = await requireOwned(auth, RecoveryRequest, waiting[0].publicId, 'event:read', 'Waiting batch');
+      // A batch belongs to one project. Anything else under the same id is never touched.
+      const requests = waiting.filter((r) => String(r.project) === String(project._id));
       // One moment for the whole batch: a step-up that is fresh for the first request is fresh for all.
       // A refusal (403) of the first request stops the loop before anything is approved.
       const asOf = new Date();
@@ -193,7 +202,9 @@ export const historyRoutes = [
           if (result.status === 'CONFLICT') summary.conflicts += 1; else summary.approved += 1;
         } catch (error) {
           if (error.status === 403) throw error;
-          if (!error.status) throw error;
+          // Not "failed": the approval may have been saved. Asked again, only requests still waiting
+          // are approved, so none is approved twice.
+          if (!error.status || error.code === 'WRITE_NOT_CONFIRMED') throw error;
           summary.failed.push({ id: request.publicId, message: error.message });
         }
       }
@@ -219,12 +230,15 @@ export const historyRoutes = [
     handler: async ({ auth, body }) => {
       const { project } = auth;
       try {
-        const incident = await Incident.create({ ...body, project: project._id, source: 'api', timeline: [{ action: 'opened', by: `API key "${auth.credential.name}"` }] });
-        await notifyIncident(project, incident);
+        const incident = await Incident.create({ ...body, project: project._id, source: 'api', notifyPending: true, timeline: [{ action: 'opened', by: `API key "${auth.credential.name}"` }] });
+        await notifyIfPending(project, incident);
         return serializeIncident(incident, project);
       } catch (error) {
         if (error.code !== 11000) throw error;
-        return serializeIncident(await Incident.findOne({ project: project._id, idempotencyKey: body.idempotencyKey }), project);
+        // A retry of a create that was saved, perhaps without its notice (not confirmed, or stopped).
+        const existing = await Incident.findOne({ project: project._id, idempotencyKey: body.idempotencyKey });
+        await notifyIfPending(project, existing);
+        return serializeIncident(existing, project);
       }
     },
   },
@@ -246,8 +260,8 @@ export const historyRoutes = [
   },
   {
     method: 'post', path: '/incidents/:id/restore', auth: 'user', tag: 'Incidents', status: 201, summary: 'Request restores for an incident\'s records', params: id,
-    description: 'Undoes the latest change of each chosen record. Creates one request per record, all in the same batch. They still need approval. Records that cannot be restored are listed in `skipped`.',
-    body: z.object({ eventIds: z.array(z.string().max(64)).min(1).max(200), reason: z.string().trim().max(500).optional() }),
+    description: 'Undoes the latest change of each chosen record. Creates one request per record, all in the same batch. They still need approval. Records that cannot be restored are listed in `skipped`; one skipped because it already has an unfinished restore names it in `recoveryId` and, when it has one, its `batchId`. With `idempotencyKey`, sending the same request again (for example after `503 WRITE_NOT_CONFIRMED`) returns the original batch and makes no request twice; the same key with other records or another reason is refused with 409 `IDEMPOTENCY_KEY_REUSED`.',
+    body: z.object({ eventIds: z.array(z.string().max(64)).min(1).max(200), reason: z.string().trim().max(500).optional(), idempotencyKey: v.idempotencyKey }),
     handler: async ({ auth, params, body, req }) => {
       const { doc, project } = await requireOwned(auth, Incident, params.id, 'recovery:request', 'Incident');
       const chosen = (await incidentRecords(doc, { eventIds: body.eventIds })).events.map((r) => r.event);
@@ -255,6 +269,7 @@ export const historyRoutes = [
       const field = doc.ruleSnapshot?.field;
       const result = await recovery.createBatch({
         auth, project, events: chosen, incident: doc, req,
+        idempotency: body.idempotencyKey ? { key: body.idempotencyKey, eventIds: body.eventIds, reason: body.reason ?? null } : null,
         input: { fields: field ? [field] : undefined, reason: body.reason || `Incident: ${doc.title}` },
       });
       return { batchId: result.batchId, requested: result.requests.length, skipped: result.skipped };

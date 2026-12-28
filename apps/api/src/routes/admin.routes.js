@@ -83,7 +83,7 @@ export const adminRoutes = [
         // Workers that reported in the last day. One silent for more than 90 seconds is down.
         workers: workers.map((w) => ({ host: w.host, lastSeenSeconds: seconds(w.seenAt), jobsRunning: w.jobsRunning, up: Date.now() - w.seenAt.getTime() <= WORKER_STALE_MS })),
         workerLastSeenSeconds: workers.length ? seconds(workers[0].seenAt) : null,
-        email: { configured: env.emailConfigured, failed: failedEmails }, payments: 'not configured', environment: env.NODE_ENV,
+        email: { configured: env.emailConfigured, disabled: env.EMAIL_DISABLED, failed: failedEmails }, payments: 'not configured', environment: env.NODE_ENV,
       };
     },
   },

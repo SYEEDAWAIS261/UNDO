@@ -31,6 +31,8 @@ const record = z.record(z.string(), z.unknown());
 const actor = z.object({ id: trimmed(200), type: z.string().max(40).default('user'), name: z.string().max(200).optional() });
 
 export const resourceParams = z.object({ resource, resourceId });
+/** A client's key for one request, sent again unchanged when the request is retried. */
+export const idempotencyKey = z.string().min(8).max(200).optional();
 
 export const captureEvent = z.object({
   resource, resourceId,
@@ -90,6 +92,7 @@ const integrationType = z.enum(['sdk', 'webhook']);
 export const projectCreate = z.object({
   name: trimmed(80), description: z.string().trim().max(500).default(''), environment, integrationType: integrationType.default('sdk'),
   organizationId: z.string().max(64).optional(),
+  idempotencyKey,
 });
 /** A key's scopes: at least one, only known names. Repeats are dropped and the order is made canonical. */
 export const scopeList = z.array(z.enum(shared.SCOPES)).min(1, 'Choose at least one permission').max(shared.SCOPES.length * 2)

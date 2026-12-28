@@ -35,6 +35,16 @@ export const Project = define('Project', {
   purgeAfter: Date,
   /** Raised inside a transaction before a plan limit is checked, so simultaneous requests wait for each other. */
   revision: { type: Number, default: 0 },
+  /** The creator's key for this creation: sending it again returns this project instead of a new one. */
+  idempotencyKey: String,
+  /**
+   * The first API key, made with the project. `issue` names the secret it holds now; `deliveredAt`
+   * is set, and confirmed, before that secret is put in an answer. Without `deliveredAt` the secret
+   * was never shown, so a retry may replace it with a new one; with it, no secret is shown again.
+   */
+  firstKey: { credentialId: String, issue: String, deliveredAt: Date },
+}, {
+  indexes: [[{ createdBy: 1, idempotencyKey: 1 }, { unique: true, partialFilterExpression: { idempotencyKey: { $exists: true } } }]],
 });
 
 export const ProjectMember = define('ProjectMember', {

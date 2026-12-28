@@ -32,6 +32,8 @@ mkdirSync(dbpath, { recursive: true });
 const log = path.join(dbpath, 'mongod.log');
 const args = ['--dbpath', dbpath, '--port', String(port), '--bind_ip', '127.0.0.1', '--logpath', log];
 if (!values.standalone) args.push('--replSet', 'rs0');
+// CI only: failpoints simulate writes that a majority does not confirm in time (write-concern.test.js).
+args.push('--setParameter', 'enableTestCommands=1');
 
 // Another server on the port would answer the readiness check below in place of ours.
 const inUse = await new Promise((resolve) => {

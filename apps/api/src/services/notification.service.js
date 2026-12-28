@@ -7,16 +7,26 @@ import { sendEmail } from './email.service.js';
  * Creates in-app notifications and queues emails, following each person's preferences.
  * Pass `email: false` when the caller already sends its own message.
  *
+ * With a `dedupeKey`, sending the same notice again (a retried job, a follow-up that ran twice)
+ * adds nothing: each person gets one notification and one email per key.
+ *
  * Titles and bodies never contain a record's label (D10): they name a record by type and
  * identifier. `subject` says which record a notification is about.
  */
-export async function notify({ users, project, type, title, body, link, subject, email = true }) {
+export async function notify({ users, project, type, title, body, link, subject, email = true, dedupeKey }) {
   const people = await User.find({ _id: { $in: users }, status: 'active' });
   for (const user of people) {
     const pref = user.preferences?.notifications?.[type] || {};
-    if (pref.inApp !== false) await Notification.create({ user: user._id, project: project?._id, type, title, body, link, ...(subject ? { subject } : {}) });
+    if (pref.inApp !== false) {
+      try {
+        await Notification.create({ user: user._id, project: project?._id, type, title, body, link, ...(subject ? { subject } : {}), ...(dedupeKey ? { dedupeKey } : {}) });
+      } catch (error) {
+        if (!(dedupeKey && error.code === 11000)) throw error;
+      }
+    }
     if (email && pref.email !== false) {
       await sendEmail({
+        dedupeKey: dedupeKey && `${dedupeKey}:${user._id}`,
         to: user.email, subject: title,
         text: [`Hello ${user.name},`, '', title, ...(body ? [body] : []), '', ...(link ? [`${env.APP_URL}${link}`, ''] : []), `Change what you receive: ${env.APP_URL}/app/notifications`].join('\n'),
       });

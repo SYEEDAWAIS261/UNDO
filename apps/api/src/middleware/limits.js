@@ -7,7 +7,8 @@ import { MongoRateLimitStore, RateLimitStoreError } from '../services/rate-limit
 
 /*
  * Counters live in MongoDB (RATE_LIMIT_STORE=mongo, the default), so every API process counts
- * together. RATE_LIMIT_STORE=memory keeps them per process: an emergency fallback only.
+ * together. RATE_LIMIT_STORE=memory keeps them per process: development and tests only, since the
+ * environment check refuses it in production.
  *
  * When the counter store fails or does not answer in time:
  *   closed  sign-in and account routes answer 503 RATE_LIMIT_UNAVAILABLE and do nothing else
@@ -122,7 +123,11 @@ export function createAttemptCounter({ name, windowMs, limit, store = env.RATE_L
 /** Two-factor codes, per person: sign-in challenges and setup confirmations together. */
 export const twoFactorAttempts = createAttemptCounter({ name: 'two-factor', windowMs: 15 * 60_000, limit: env.RATE_LIMIT_TWO_FACTOR_PER_15_MIN });
 
-/** Warns once when the in-memory fallback is used where counters must be shared. */
+/**
+ * Warns once when the in-memory store is used where counters must be shared. The environment check
+ * now refuses it in production before this runs; the warning stays for any caller that passes its
+ * own settings.
+ */
 export function warnAboutRateLimitStore(log = logger, { store = env.RATE_LIMIT_STORE, production = env.isProduction } = {}) {
   if (store === 'memory' && production) {
     log.warn('RATE_LIMIT_STORE=memory: rate limits are counted per API process. With several processes each one allows the full limit. Remove the setting to share counters through MongoDB');

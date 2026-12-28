@@ -9,6 +9,7 @@ import { useAuth } from '../../contexts/AuthContext.jsx';
 import { PageHead } from '../../components/Layout.jsx';
 import { Note, SecretsDialog } from '../../components/Feedback.jsx';
 import { Field, FormError, useZodForm } from '../../components/Forms.jsx';
+import { useIdempotencyKey } from '../../utils/idempotency.js';
 
 const schema = z.object({ name: z.string().trim().min(1, 'Enter a project name').max(80, 'Use at most 80 characters'), description: z.string().max(500, 'Use at most 500 characters'), environment: z.string(), integrationType: z.string(), organizationId: z.string().optional() });
 
@@ -23,12 +24,18 @@ export default function CreateProject() {
   const [created, setCreated] = useState(null);
   const { data: orgs = [] } = useGet('/organizations');
   const form = useZodForm(schema, { name: '', description: '', environment: 'development', integrationType: 'sdk', organizationId: '' });
+  const createKey = useIdempotencyKey();
   return (
     <>
       <PageHead title="New project" crumbs={[['Projects', '/app/projects']]} />
       <div style={{ maxWidth: 620 }}>
         {!user.emailVerified && <Note tone="warn" className="mb-4">Confirm your email address first. <Link to="/app/profile">Send the link again</Link></Note>}
-        <form className="form-stack" noValidate onSubmit={form.submit(async (v) => { const { data } = await api.post('/projects', { ...v, organizationId: v.organizationId || undefined }); client.invalidateQueries(); setCreated(data); })}>
+        <form className="form-stack" noValidate onSubmit={form.submit(async (v) => {
+          const body = { ...v, organizationId: v.organizationId || undefined };
+          // The same details sent again (after an error) reuse the key, so no second project is made.
+          const { data } = await api.post('/projects', { ...body, idempotencyKey: createKey.keyFor(body) });
+          createKey.done(); client.invalidateQueries(); setCreated(data);
+        })}>
           <FormError form={form} />
           <Field form={form} name="name" label="Project name" placeholder="My e-commerce platform" autoFocus />
           <Field form={form} name="description" label="Description (optional)" as="textarea" rows={2} />
@@ -38,7 +45,15 @@ export default function CreateProject() {
           <div className="form-actions"><Button type="submit" disabled={form.busy || !user.emailVerified}>{form.busy ? 'Creating…' : 'Create project'}</Button><Link className="btn btn-outline" to="/app/projects">Cancel</Link></div>
         </form>
       </div>
-      {created && (
+      {created && !created.credential && (
+        <Note tone="warn" className="mt-4">
+          The project {created.project.name} was created. {created.firstKey === 'UNAVAILABLE'
+            ? 'Its first API key was revoked or no longer exists, so no secret can be shown.'
+            : 'Its first API key was shown, or may have been shown, in an earlier answer, and a secret is never shown twice.'}{' '}
+          If you do not have it, <Link to={`/app/projects/${created.project.id}`}>open the project</Link> and make a new key on its API keys page.
+        </Note>
+      )}
+      {created?.credential && (
         <SecretsDialog show title={`Keys for ${created.project.name}`} secrets={credentialSecrets(created.credential)} onClose={() => navigate(`/app/projects/${created.project.id}`)}>
           <p className="mb-0">This key can record changes, apply restores, read history, request restores and report incidents. It cannot approve restores. You can create keys with fewer or other permissions on the API keys page.</p>
         </SecretsDialog>

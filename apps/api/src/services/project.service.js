@@ -1,12 +1,12 @@
 import {
-  ApiCredential, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
+  ApiCredential, AuditLog, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
 } from '../models/index.js';
 import { inTransaction } from '../config/database.js';
 import { enqueue } from '../jobs/queue.js';
 import { encryptSecret, randomId } from '../utils/crypto.js';
 import { badRequest, conflict, forbidden, notFound, unprocessable } from '../utils/errors.js';
 import { administeredOrganizations, projectOwnerIds } from './access.service.js';
-import { audit } from './audit.service.js';
+import { audit, auditEntry } from './audit.service.js';
 import { connectionStatus } from './connection.service.js';
 import { DEFAULT_RULES } from './detection.service.js';
 import { notify } from './notification.service.js';
@@ -35,24 +35,105 @@ export async function createProject(auth, input, req) {
     ? organizations.find((o) => o.publicId === input.organizationId)
     : organizations.find((o) => String(o.owner) === String(auth.user._id)) || organizations[0];
   if (!organization) throw notFound('Organization');
+  if (input.idempotencyKey) {
+    const earlier = await Project.findOne({ createdBy: auth.user._id, idempotencyKey: input.idempotencyKey });
+    if (earlier) return createdAgain(earlier, auth, input, organization, organizations, req);
+  }
   const plan = await organizationPlan(organization._id);
-  const project = await inTransaction(async (session) => {
-    // Writing to the organization makes simultaneous requests wait for each other.
-    await Organization.updateOne({ _id: organization._id }, { $inc: { revision: 1 } }, { session });
-    const existing = await Project.countDocuments({ organization: organization._id, deletedAt: null }).session(session);
-    await assertPlanLimit(organization._id, 'projects', existing, existing === 1 ? 'project' : 'projects');
-    const [created] = await Project.create([{
-      organization: organization._id, createdBy: auth.user._id,
-      name: input.name, description: input.description, environment: input.environment, integrationType: input.integrationType,
-      settings: { retentionDays: Math.min(plan.limits.retentionDays ?? 365, 365) },
-    }], { session });
-    return created;
+  let made;
+  try {
+    // The project, its rules, its audit entry and its first API key are saved together: a creation
+    // that is confirmed late is complete, and one that was not saved left nothing behind.
+    made = await inTransaction(async (session) => {
+      // Writing to the organization makes simultaneous requests wait for each other.
+      await Organization.updateOne({ _id: organization._id }, { $inc: { revision: 1 } }, { session });
+      const existing = await Project.countDocuments({ organization: organization._id, deletedAt: null }).session(session);
+      await assertPlanLimit(organization._id, 'projects', existing, existing === 1 ? 'project' : 'projects');
+      const issue = randomId(24);
+      const [created] = await Project.create([{
+        organization: organization._id, createdBy: auth.user._id,
+        name: input.name, description: input.description, environment: input.environment, integrationType: input.integrationType,
+        settings: { retentionDays: Math.min(plan.limits.retentionDays ?? 365, 365) },
+        firstKey: { issue }, ...(input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : {}),
+      }], { session });
+      await DetectionRule.insertMany(DEFAULT_RULES.slice(0, plan.limits.detectionRules ?? undefined).map((r) => ({ ...r, project: created._id })), { session });
+      await AuditLog.create([auditEntry({ action: 'project.created', auth, project: created._id, organization: organization._id, target: created.publicId, req })], { session });
+      // Everything a developer's own backend uses, except approving restores, which needs a key made for it.
+      const credential = await createCredential(created, { name: 'Default key', createdBy: auth.user._id, scopes: shared.SCOPE_PRESETS.developer, session });
+      await Project.updateOne({ _id: created._id }, { $set: { 'firstKey.credentialId': credential.id } }, { session });
+      return { project: created, credential, issue };
+    });
+  } catch (error) {
+    // The same key sent twice at once: the second waits for the first and then finds its project.
+    if (error.code !== 11000 || !input.idempotencyKey) throw error;
+    const earlier = await Project.findOne({ createdBy: auth.user._id, idempotencyKey: input.idempotencyKey });
+    if (!earlier) throw error;
+    return createdAgain(earlier, auth, input, organization, organizations, req);
+  }
+  return { project: serializeProject(made.project, 'owner'), ...await deliverFirstKey(made.project, made.issue, made.credential) };
+}
+
+/**
+ * What an answer may carry of the first key. Its secret goes out only once the mark saying so is
+ * confirmed, and only if no other attempt replaced it meanwhile. When that mark was saved but not
+ * confirmed, the request ends with 503 and the secret is not shown; asked again, it is not shown
+ * either, since it may count as shown. The person then makes a new key.
+ */
+async function deliverFirstKey(project, issue, credential) {
+  const marked = await Project.findOneAndUpdate(
+    { _id: project._id, 'firstKey.issue': issue, 'firstKey.deliveredAt': null },
+    { $set: { 'firstKey.deliveredAt': new Date() } },
+    { projection: { _id: 1 } },
+  );
+  return marked ? { credential } : { credential: null, firstKey: 'SHOWN_BEFORE' };
+}
+
+/**
+ * The first key again, for a creation sent again. A secret is never shown twice: when the first
+ * one was never put in an answer and the key was never used, the key gets a new secret (the old
+ * one, never seen, stops working), written with its audit entry. Otherwise no secret is returned.
+ */
+async function firstKeyAgain(project, auth, req) {
+  const first = project.firstKey;
+  if (!first?.credentialId) return { credential: null, firstKey: 'UNAVAILABLE' };
+  if (first.deliveredAt) return { credential: null, firstKey: 'SHOWN_BEFORE' };
+  const issue = randomId(24);
+  const credential = await inTransaction(async (session) => {
+    const taken = await Project.updateOne(
+      { _id: project._id, 'firstKey.issue': first.issue, 'firstKey.deliveredAt': null },
+      { $set: { 'firstKey.issue': issue } }, { session },
+    );
+    if (!taken.modifiedCount) return 'SHOWN_BEFORE';
+    const key = await ApiCredential.findOne({ project: project._id, publicId: first.credentialId }).select('+secretEncrypted').session(session);
+    if (!key || key.status !== 'active') return 'UNAVAILABLE';
+    if (key.lastUsedAt) return 'SHOWN_BEFORE';
+    const secretKey = newSecret();
+    key.secretEncrypted = encryptSecret(secretKey, key.publicId);
+    key.secretLast4 = secretKey.slice(-4);
+    await key.save({ session });
+    await AuditLog.create([auditEntry({ category: 'security', action: 'credential.reissued', auth, project: project._id, target: key.publicId, req })], { session });
+    return { ...serializeCredential(key), secretKey, projectId: project.publicId };
   });
-  await DetectionRule.insertMany(DEFAULT_RULES.slice(0, plan.limits.detectionRules ?? undefined).map((r) => ({ ...r, project: project._id })));
-  // Everything a developer's own backend uses, except approving restores, which needs a key made for it.
-  const credential = await createCredential(project, { name: 'Default key', createdBy: auth.user._id, scopes: shared.SCOPE_PRESETS.developer });
-  await audit({ action: 'project.created', auth, project: project._id, organization: organization._id, target: project.publicId, req });
-  return { project: serializeProject(project, 'owner'), credential };
+  if (typeof credential === 'string') return { credential: null, firstKey: credential };
+  return deliverFirstKey(project, issue, credential);
+}
+
+/**
+ * A creation sent again with its idempotency key. The key belongs to the person who made it, and
+ * means the same project only: any other creation value, or a project since deleted, is refused.
+ */
+async function createdAgain(earlier, auth, input, organization, organizations, req) {
+  if (!organizations.some((o) => String(o._id) === String(earlier.organization))) throw notFound('Organization');
+  // Every value a creation is made from, as stored (the validator trims and fills in defaults).
+  const same = String(earlier.organization) === String(organization._id) && earlier.name === input.name
+    && (earlier.description || '') === (input.description || '')
+    && earlier.environment === input.environment && earlier.integrationType === input.integrationType;
+  if (!same || earlier.deletedAt) {
+    throw conflict('IDEMPOTENCY_KEY_REUSED', earlier.deletedAt
+      ? 'This idempotency key belongs to a project that was deleted. Use a new key'
+      : 'This idempotency key was already used for a project with other details. Use a new key');
+  }
+  return { project: serializeProject(earlier, 'owner'), ...await firstKeyAgain(earlier, auth, req), duplicate: true };
 }
 
 const settingNeedsTwoFactor = () => conflict('TWO_FACTOR_NOT_ENABLED', 'This needs two-factor authentication. Turn it on under Account security first');
@@ -175,15 +256,17 @@ export const serializeCredential = (c) => ({
  * The secret is part of this return value only. It cannot be read back later.
  * `scopes` is required: every key made from now on carries an explicit list.
  */
-export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom, scopes }) {
+const newSecret = () => `undo_sk_${randomId(40)}`;
+
+export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom, scopes, session = null }) {
   if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !shared.SCOPES.includes(s))) throw new TypeError('createCredential needs a list of known scopes');
-  const secretKey = `undo_sk_${randomId(40)}`;
+  const secretKey = newSecret();
   const credential = new ApiCredential({
     project: project._id, name, expiresAt, createdBy, rotatedFrom, publicKey: `undo_pk_${randomId(24)}`, secretLast4: secretKey.slice(-4),
     scopes: shared.SCOPES.filter((s) => scopes.includes(s)),
   });
   credential.secretEncrypted = encryptSecret(secretKey, credential.publicId);
-  await credential.save();
+  await credential.save({ session });
   return { ...serializeCredential(credential), secretKey, projectId: project.publicId };
 }
 

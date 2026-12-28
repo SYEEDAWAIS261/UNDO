@@ -13,9 +13,9 @@ import { logger } from '../config/logger.js';
 import { decodePayload, encodePayload } from '../utils/payload.js';
 import { enqueue } from './queue.js';
 import { evaluateProject } from '../services/detection.service.js';
-import { deliverEmail } from '../services/email.service.js';
+import { deliverEmail, resumeHeldEmail } from '../services/email.service.js';
 import { notify } from '../services/notification.service.js';
-import { expireRequests } from '../services/recovery.service.js';
+import { expireRequests, runFollowUp } from '../services/recovery.service.js';
 import { monthlyEvents, organizationPlan } from '../services/usage.service.js';
 import { deliverRestore } from '../services/webhook.service.js';
 
@@ -31,18 +31,20 @@ async function checkUsage({ organization: id }) {
   const { events } = await monthlyEvents(organization._id);
   const level = events >= limit ? 100 : events >= limit * 0.8 ? 80 : 0;
   if (!level) return;
-  // The audit entry doubles as the "already warned" marker.
+  // The audit entry doubles as the "already warned" marker. It is written after the warning: a
+  // marker that is saved but not confirmed (or a stop in between) never leaves it unsent, and the
+  // warning's own dedupe key keeps a second run from repeating it.
   const target = `${organization.publicId}:${new Date().toISOString().slice(0, 7)}:${level}`;
   if (await models.AuditLog.exists({ category: 'activity', action: 'usage.warning', target })) return;
-  await models.AuditLog.create({ category: 'activity', action: 'usage.warning', target, organization: organization._id, actor: { label: 'system' } });
   await notify({
     users: [organization.owner], type: 'usage.warning',
     title: level === 100 ? 'Monthly event limit reached' : 'You have used 80% of your monthly events',
     body: level === 100
       ? `New changes are not recorded until next month or until you change your plan (${limit.toLocaleString('en-US')} events).`
       : `${events.toLocaleString('en-US')} of ${limit.toLocaleString('en-US')} events on the ${plan.name} plan.`,
-    link: '/app/billing',
+    link: '/app/billing', dedupeKey: `usage.warning:${target}`,
   });
+  await models.AuditLog.create({ category: 'activity', action: 'usage.warning', target, organization: organization._id, actor: { label: 'system' } });
 }
 
 /** Safety net for a process that stopped between confirming a change and asking for a check. */
@@ -138,10 +140,13 @@ export const handlers = {
   'usage.check': checkUsage,
   'retention.sweep': sweepRetention,
   'recovery.expire': expireRequests,
+  'recovery.followUp': runFollowUp,
+  'email.resume': () => resumeHeldEmail(),
 };
 
 export const schedule = [
   { type: 'retention.sweep', everyMs: 6 * 3600_000 },
   { type: 'recovery.expire', everyMs: 5 * 60_000 },
   { type: 'detection.sweep', everyMs: 5 * 60_000 },
+  { type: 'email.resume', everyMs: 15 * 60_000 },
 ];

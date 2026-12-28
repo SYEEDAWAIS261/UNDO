@@ -3,7 +3,8 @@
 services:
   mongo:
     image: mongo:7.0
-    command: ["--replSet", "rs0", "--bind_ip_all"]
+    # MONGO_TEST_COMMANDS=1 (CI) lets tests use failpoints to simulate unconfirmed writes. Off by default.
+    command: ["--replSet", "rs0", "--bind_ip_all", "--setParameter", "enableTestCommands=${MONGO_TEST_COMMANDS:-0}"]
     ports:
       - "127.0.0.1:27017:27017"
     volumes:

@@ -23,7 +23,9 @@ x-api: &api
     JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET}
     ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set ENCRYPTION_KEY}
     ENCRYPTION_PREVIOUS_KEYS: ${ENCRYPTION_PREVIOUS_KEYS:-}
+    # Required in production: the API refuses to start without it (see DEPLOYMENT.md).
     SMTP_URL: ${SMTP_URL:-}
+    EMAIL_DISABLED: ${EMAIL_DISABLED:-false}
     EMAIL_FROM: ${EMAIL_FROM:-UNDO <no-reply@localhost>}
     # nginx in this file, plus your TLS proxy in front of it.
     TRUST_PROXY_HOPS: ${TRUST_PROXY_HOPS:-2}

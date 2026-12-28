@@ -8,6 +8,14 @@ export const ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)
 const envFile = path.join(ROOT_DIR, '.env');
 if (process.env.NODE_ENV !== 'test' && existsSync(envFile)) process.loadEnvFile(envFile);
 
+/** A URL nodemailer can send through. Checked without ever repeating the value, which holds a password. */
+function isSmtpUrl(value) {
+  try {
+    const url = new URL(value);
+    return ['smtp:', 'smtps:'].includes(url.protocol) && Boolean(url.hostname);
+  } catch { return false; }
+}
+
 function splitKeys(list) {
   return (list || '').split(',').map((k) => k.trim()).filter(Boolean);
 }
@@ -28,6 +36,8 @@ const schema = z.object({
   ACCESS_TOKEN_MINUTES: int(15),
   REFRESH_TOKEN_DAYS: int(30),
   SMTP_URL: z.string().optional(),
+  /** True: this installation sends no email on purpose (a recovery-drill copy, a test stack). Wins over SMTP_URL. */
+  EMAIL_DISABLED: bool(false),
   EMAIL_FROM: z.string().default('UNDO <no-reply@localhost>'),
   LOG_LEVEL: z.string().default('info'),
   TRUST_PROXY_HOPS: z.coerce.number().int().min(0).default(0),
@@ -42,7 +52,7 @@ const schema = z.object({
   RATE_LIMIT_TWO_FACTOR_PER_15_MIN: int(10),
   /** How long a fresh authenticator code (step-up) lets a session approve restores where a project asks for it. */
   STEP_UP_MINUTES: z.coerce.number().int().min(1).max(30).default(5),
-  /** mongo: counters shared by every API process. memory: per process, an emergency fallback only. */
+  /** mongo: counters shared by every API process. memory: per process, development and tests only (refused in production). */
   RATE_LIMIT_STORE: z.enum(['mongo', 'memory']).default('mongo'),
   RATE_LIMIT_STORE_TIMEOUT_MS: int(1500),
   MAX_EVENT_BYTES: int(256 * 1024),
@@ -59,6 +69,14 @@ const schema = z.object({
   if (e.NODE_ENV !== 'production') return;
   // Otherwise a customer could point a webhook at your own internal services.
   if (e.ALLOW_PRIVATE_WEBHOOKS) fail('ALLOW_PRIVATE_WEBHOOKS', 'must not be true in production');
+  // Without email, password resets, address checks and restore approvals silently reach nobody.
+  // The messages name the setting only: an SMTP URL usually carries a password.
+  if (!e.EMAIL_DISABLED) {
+    if (!e.SMTP_URL) fail('SMTP_URL', 'must be set in production (smtp:// or smtps://), so password resets and restore approvals reach people. An installation that must send no email, such as a recovery-drill copy, sets EMAIL_DISABLED=true instead');
+    else if (!isSmtpUrl(e.SMTP_URL)) fail('SMTP_URL', 'must be an smtp:// or smtps:// URL with a host');
+  }
+  // Counts per process let every instance allow the full limit, and a restart forgets them.
+  if (e.RATE_LIMIT_STORE === 'memory') fail('RATE_LIMIT_STORE', 'must be mongo in production: memory counts each process separately');
   // Session cookies are marked Secure, so nobody could stay signed in. Browsers exempt localhost.
   const { protocol, hostname } = new URL(e.APP_URL);
   if (protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(hostname)) fail('APP_URL', 'must use https in production');
@@ -77,8 +95,8 @@ export const env = Object.freeze({
   isProduction: e.NODE_ENV === 'production',
   isTest: e.NODE_ENV === 'test',
   corsOrigins: (e.CORS_ORIGINS || e.APP_URL).split(',').map((s) => s.trim().replace(/\/$/, '')).filter(Boolean),
-  emailConfigured: Boolean(e.SMTP_URL),
+  emailConfigured: Boolean(e.SMTP_URL) && !e.EMAIL_DISABLED,
   /** The development outbox shows unsent emails. It can never be reached in production. */
-  devOutbox: e.NODE_ENV !== 'production' && !e.SMTP_URL,
+  devOutbox: e.NODE_ENV !== 'production' && !(Boolean(e.SMTP_URL) && !e.EMAIL_DISABLED),
   encryptionKeys: Object.freeze({ current: e.ENCRYPTION_KEY, previous: Object.freeze(splitKeys(e.ENCRYPTION_PREVIOUS_KEYS)) }),
 });

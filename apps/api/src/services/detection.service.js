@@ -127,6 +127,8 @@ async function openOrExtend(project, rule, group, observedPercent) {
   const key = { project: project._id, rule: rule._id, groupKey };
   const overlapping = await Incident.findOne({ ...key, status: { $nin: CLOSED }, lastEventAt: { $gte: group.first } }).sort({ lastEventAt: -1 });
   if (overlapping) {
+    // An earlier run created it but did not get to notify (its write was not confirmed, or it stopped).
+    await notifyIfPending(project, overlapping);
     if (group.last <= overlapping.lastEventAt) return;
     const firstEventAt = overlapping.firstEventAt;
     const records = await Event.aggregate([
@@ -143,15 +145,28 @@ async function openOrExtend(project, rule, group, observedPercent) {
     ...(rule.perActor ? { actor: { id: group._id, name: group.name } } : {}),
     affectedCount: group.count, observedPercent, firstEventAt: group.first, lastEventAt: group.last,
     timeline: [{ action: 'opened', by: 'Detection rule' }],
+    notifyPending: true,
   });
-  await notifyIncident(project, incident);
+  await notifyIfPending(project, incident);
 }
 
 export async function notifyIncident(project, incident) {
   await notify({
     users: await projectOwnerIds(project), project, type: 'incident.opened',
     title: `${incident.title} in ${project.name}`, body: incident.description, link: `/app/incidents/${incident.publicId}`,
+    dedupeKey: `incident.opened:${incident.publicId}`,
   });
+}
+
+/**
+ * Sends the "incident opened" notice of a new incident once it is saved, and marks it sent. Notice
+ * first, mark second: a mark that is not confirmed can at worst repeat the notice, never lose it.
+ * Incidents made before notifyPending existed have no flag and are never notified again.
+ */
+export async function notifyIfPending(project, incident) {
+  if (!incident?.notifyPending) return;
+  await notifyIncident(project, incident);
+  await Incident.updateOne({ _id: incident._id, notifyPending: true }, { $unset: { notifyPending: '' } });
 }
 
 const VERB = { CREATE: 'created', UPDATE: 'updated', DELETE: 'deleted', ANY: 'changed' };

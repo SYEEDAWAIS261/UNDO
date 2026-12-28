@@ -1,11 +1,13 @@
 import shared from '@undo/shared';
-import { Event, Incident, Integration, Project, RecoveryRequest, User } from '../models/index.js';
+import { AuditLog, BatchReservation, Event, Incident, Integration, Job, Project, RecoveryRequest, User } from '../models/index.js';
 import { inTransaction } from '../config/database.js';
 import { enqueue } from '../jobs/queue.js';
 import { newToken, publicId } from '../utils/crypto.js';
 import { decodePayload, encodePayload } from '../utils/payload.js';
 import { AppError, conflict, forbidden, unprocessable } from '../utils/errors.js';
-import { audit } from './audit.service.js';
+import { auditEntry } from './audit.service.js';
+import { logger } from '../config/logger.js';
+import { logSafe } from '../utils/safe-error.js';
 import { can, projectOwnerIds } from './access.service.js';
 import { commitEvent } from './event.service.js';
 import { notify } from './notification.service.js';
@@ -67,6 +69,47 @@ const WARNINGS = {
 const reportedCode = (code, fallback) => (typeof code === 'string' && REPORTED[code] ? code : fallback);
 const CORRELATION = /^corr_[\w-]{6,40}$/;
 
+// ------------------------------------------------------------- follow-ups
+
+/*
+ * What a change of a restore request causes besides itself. The audit entry is written in the
+ * change's own transaction, so it exists exactly when the change does, once. Notifications cannot
+ * be part of a transaction: a follow-up job is queued in it instead. It is run at once after the
+ * commit and, should that not happen (the commit was not confirmed, the process stopped, a notice
+ * failed), by the worker later. Notices carry a dedupe key, so running it twice sends nothing twice.
+ */
+const FOLLOW_UP_DELAY_MS = 60_000;
+const followUpKey = (request, step) => `recovery.followUp:${request._id}:${step}`;
+const writeAudit = (entry, session) => AuditLog.create([auditEntry(entry)], { session });
+const queueFollowUp = (request, step, session) => enqueue('recovery.followUp', { recovery: String(request._id), step }, {
+  dedupeKey: followUpKey(request, step), delayMs: FOLLOW_UP_DELAY_MS, maxAttempts: 8, session,
+});
+
+async function sendFollowUp(request, project, step) {
+  // Sent late by the worker: a request that was approved or cancelled meanwhile needs no approver.
+  if (step === 'requested') { if (request.status === 'PENDING_APPROVAL') await notifyApprovers(project, request); }
+  else if (step === 'finished') await notifyOutcome(request, project);
+}
+
+/** The follow-up job. Each tenant's request is read with its own project, never another's. */
+export async function runFollowUp({ recovery, step }) {
+  const request = await RecoveryRequest.findById(recovery);
+  if (!request) return;
+  const project = await Project.findById(request.project);
+  if (!project) return;
+  await sendFollowUp(request, project, step);
+}
+
+/** Right after the commit. A failure is left to the queued job: the change itself is saved. */
+async function followUpNow(request, project, step) {
+  try {
+    await sendFollowUp(request, project, step);
+    await Job.updateOne({ dedupeKey: followUpKey(request, step), status: 'queued' }, { $set: { status: 'succeeded', finishedAt: new Date() } });
+  } catch (error) {
+    logger.warn({ err: logSafe(error), step }, 'Restore follow-up left to the worker');
+  }
+}
+
 // ------------------------------------------------------------------ request
 
 /**
@@ -74,9 +117,12 @@ const CORRELATION = /^corr_[\w-]{6,40}$/;
  * previewed. Nothing is sent to the customer's application until the request is approved.
  */
 export async function createRequest({ auth, project, event, input, batchId, incident, req }) {
+  // Approves on its own only when the project allows it AND the key may approve. A key that may only
+  // request leaves the restore for a person, whatever the project setting says.
+  const autoApprove = auth.type === 'credential' && project.settings.recovery.allowApiApproval && hasScope(auth, 'restores:approve');
   if (input.idempotencyKey) {
     const existing = await RecoveryRequest.findOne({ project: project._id, idempotencyKey: input.idempotencyKey });
-    if (existing) return existing;
+    if (existing) return retried(existing, { auth, project, autoApprove, req });
   }
   const plan = await planRecovery(project, event, input);
   if (input.expectedVersion !== undefined && input.expectedVersion !== plan.currentVersion) {
@@ -93,71 +139,140 @@ export async function createRequest({ auth, project, event, input, batchId, inci
   const requestedBy = personFrom(auth);
   let request;
   try {
-    request = await RecoveryRequest.create({
-      project: project._id, event: event._id, eventPublicId: event.publicId, batchId, incident: incident?._id,
-      resource: event.resource, resourceId: event.resourceId, resourceLabel: plan.resourceLabel,
-      mode: plan.mode, target: plan.target,
-      fields: plan.mode === 'recreate' ? plan.items.map((i) => i.field) : plan.payload.changes.map((c) => c.field),
-      payload: encodePayload(plan.payload), baseVersion: plan.currentVersion,
-      reason: input.reason, idempotencyKey: input.idempotencyKey, activeKey: activeKeyFor(event),
-      requestedBy, expiresAt: new Date(Date.now() + APPROVAL_DAYS * 86400_000),
-      timeline: [{ status: 'PENDING_APPROVAL', note: 'Requested', by: requestedBy.name }],
-      textVersion: TEXT_VERSION,
+    request = await inTransaction(async (session) => {
+      const [created] = await RecoveryRequest.create([{
+        project: project._id, event: event._id, eventPublicId: event.publicId, batchId, incident: incident?._id,
+        resource: event.resource, resourceId: event.resourceId, resourceLabel: plan.resourceLabel,
+        mode: plan.mode, target: plan.target,
+        fields: plan.mode === 'recreate' ? plan.items.map((i) => i.field) : plan.payload.changes.map((c) => c.field),
+        payload: encodePayload(plan.payload), baseVersion: plan.currentVersion,
+        reason: input.reason, idempotencyKey: input.idempotencyKey, activeKey: activeKeyFor(event),
+        requestedBy, expiresAt: new Date(Date.now() + APPROVAL_DAYS * 86400_000),
+        timeline: [{ status: 'PENDING_APPROVAL', note: 'Requested', by: requestedBy.name }],
+        textVersion: TEXT_VERSION,
+      }], { session });
+      await writeAudit({ action: 'recovery.requested', auth, project: project._id, target: created.publicId, details: { mode: created.mode, fields: created.fields.slice(0, 50) }, req }, session);
+      // Requests of a batch send no notice each, and an approval that follows at once needs none.
+      if (!batchId && !autoApprove) await queueFollowUp(created, 'requested', session);
+      return created;
     });
   } catch (error) {
     if (error.code !== 11000) throw error;
     const existing = input.idempotencyKey && await RecoveryRequest.findOne({ project: project._id, idempotencyKey: input.idempotencyKey });
-    if (existing) return existing;
+    if (existing) return retried(existing, { auth, project, autoApprove, req });
     const active = await RecoveryRequest.findOne({ activeKey: activeKeyFor(event) });
-    throw conflict('RECOVERY_IN_PROGRESS', 'Another restore for this record is not finished yet', { recoveryId: active?.publicId });
+    throw conflict('RECOVERY_IN_PROGRESS', 'Another restore for this record is not finished yet', { recoveryId: active?.publicId, batchId: active?.batchId || undefined });
   }
-  await audit({ action: 'recovery.requested', auth, project: project._id, target: request.publicId, details: { mode: request.mode, fields: request.fields.slice(0, 50) }, req });
 
-  // Approves on its own only when the project allows it AND the key may approve. A key that may only
-  // request leaves the restore for a person, whatever the project setting says.
-  if (auth.type === 'credential' && project.settings.recovery.allowApiApproval && hasScope(auth, 'restores:approve')) {
-    return approveRequest({ auth, project, request, role: null, req });
-  }
-  if (!batchId) await notifyApprovers(project, request, auth);
+  // Made by this call, not found from an earlier one: a batch cancels only what it made itself.
+  request.$locals.created = true;
+  if (autoApprove) return approveRequest({ auth, project, request, role: null, req });
+  if (!batchId) await followUpNow(request, project, 'requested');
   return request;
 }
 
-async function notifyApprovers(project, request, auth) {
-  const requester = auth.type === 'user' ? String(auth.user._id) : null;
+/**
+ * The same request sent again with its idempotency key. Its notice and audit entry were made with
+ * it. An approval that should have followed at once, but was not saved, is made now: it acts only
+ * on a request that is still waiting, so nothing is approved twice. Only the key that made the
+ * request repeats it: another key's retry approves nothing, whatever it may do itself.
+ */
+function retried(existing, { auth, project, autoApprove, req }) {
+  const sameKey = auth.type === 'credential' && String(existing.requestedBy.credential) === String(auth.credential._id);
+  if (autoApprove && sameKey && existing.status === 'PENDING_APPROVAL') {
+    return approveRequest({ auth, project, request: existing, role: null, req });
+  }
+  return existing;
+}
+
+async function notifyApprovers(project, request) {
+  const requester = request.requestedBy.user ? String(request.requestedBy.user) : null;
   const users = (await projectOwnerIds(project)).filter((id) => id !== requester);
   if (!users.length) return;
-  await notify({
+  await notify({ dedupeKey: `recovery.requested:${request.publicId}`,
     users, project, type: 'recovery.requested', title: `Restore requested for ${describe(request)}`,
     body: `${request.requestedBy.name} asked to restore ${request.fields.length} field${request.fields.length === 1 ? '' : 's'} in ${project.name}.`,
     link: link(request), subject: { resource: request.resource, resourceId: request.resourceId },
   });
 }
 
-/** Requests a restore for many events at once, for example everything an incident deleted. */
-export async function createBatch({ auth, project, events, input, incident, req }) {
+const digest = (parts) => shared.sha256Hex(canonicalJson(parts));
+
+/**
+ * Reserves the batch an idempotency key names, or finds the reservation made before. The batch id
+ * and each request's key come from the project, the incident and the key, so a key names one batch
+ * in one project only. The reservation's unique index decides between requests that arrive at
+ * once; every later one is compared with the digest of what was first asked.
+ */
+async function reserveBatch(project, incident, { key, eventIds, reason }, fields) {
+  const seed = ['incident-restore', String(project._id), String(incident._id), key];
+  const keyDigest = digest(seed);
+  const inputDigest = digest(['incident-restore-input', [...new Set(eventIds)].sort(), fields || null, reason ?? null]);
+  const batchId = `batch_${keyDigest.slice(0, 32)}`;
+  let reservation;
+  try {
+    reservation = await BatchReservation.create({ project: project._id, incident: incident._id, keyDigest, inputDigest, batchId });
+  } catch (error) {
+    if (error.code !== 11000) throw error;
+    reservation = await BatchReservation.findOne({ project: project._id, incident: incident._id, keyDigest }).lean();
+    if (!reservation) throw error;
+  }
+  if (reservation.inputDigest !== inputDigest) {
+    throw conflict('IDEMPOTENCY_KEY_REUSED', 'This idempotency key was already used for other records or another reason. Use a new key');
+  }
+  return { batchId, requestKey: (event) => `ibatch_${digest([...seed, event.publicId]).slice(0, 48)}` };
+}
+
+/**
+ * Requests a restore for many events at once, for example everything an incident deleted.
+ *
+ * With `idempotency` ({ key, eventIds, reason } as the client sent them), sending the same request
+ * again returns the original batch: each record gets its original request back, and records whose
+ * request was not made yet get one in the same batch. The same key with other records or another
+ * reason is refused, also when every record was skipped the first time.
+ */
+export async function createBatch({ auth, project, events, input, incident, req, idempotency }) {
   await assertPlanFeature(project.organization, 'bulkRecovery', 'Bulk recovery');
+  const keyed = idempotency?.key ? await reserveBatch(project, incident, idempotency, input.fields) : null;
   // All or nothing about privacy: checked for every record first. If it fails later on, the
   // requests already made in this batch are cancelled, so no partial batch is left behind.
   await loadPrivacyMany(events);
-  const batchId = publicId('batch');
+  const batchId = keyed?.batchId || publicId('batch');
   const requests = [];
   const skipped = [];
+  const made = [];
   for (const event of events) {
     try {
-      requests.push(await createRequest({
+      const request = await createRequest({
         auth, project, event, batchId, incident, req,
-        input: { mode: event.operation.endsWith('DELETE') ? 'record' : 'fields', target: 'before', fields: input.fields?.filter((f) => event.changedFields.includes(f)), reason: input.reason },
-      }));
+        input: {
+          mode: event.operation.endsWith('DELETE') ? 'record' : 'fields', target: 'before', fields: input.fields?.filter((f) => event.changedFields.includes(f)), reason: input.reason,
+          ...(keyed ? { idempotencyKey: keyed.requestKey(event) } : {}),
+        },
+      });
+      if (request.$locals.created) made.push(request._id);
+      // A keyed retry gets back what the first attempt made; a request cancelled since is not waiting.
+      if (request.status === 'CANCELLED') {
+        skipped.push({ eventId: event.publicId, resourceId: event.resourceId, code: 'RECOVERY_CANCELLED', message: 'The restore made for this record by the first attempt was cancelled', recoveryId: request.publicId, batchId });
+      } else requests.push(request);
     } catch (error) {
       if (isPrivacyUnavailable(error)) {
-        await RecoveryRequest.updateMany({ batchId, status: 'PENDING_APPROVAL' }, {
+        // Only the requests this attempt made: another attempt with the same key keeps its own.
+        await RecoveryRequest.updateMany({ _id: { $in: made }, project: project._id, status: 'PENDING_APPROVAL' }, {
           $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '' },
           $push: { timeline: { at: new Date(), status: 'CANCELLED', note: 'Cancelled: UNDO could not check which fields are private' } },
         });
         throw error;
       }
-      if (!(error instanceof AppError)) throw error;
-      skipped.push({ eventId: event.publicId, resourceId: event.resourceId, code: error.code, message: error.message });
+      // An unconfirmed write is not a skip: the request may exist. The batch keeps what was made.
+      // Asked again with the same key, each record gets its request back; without a key, a record
+      // with an active request is skipped and names that request and its batch.
+      if (!(error instanceof AppError) || error.code === 'WRITE_NOT_CONFIRMED') throw error;
+      skipped.push({
+        eventId: event.publicId, resourceId: event.resourceId, code: error.code, message: error.message,
+        ...(error.details?.recoveryId ? { recoveryId: error.details.recoveryId } : {}),
+        ...(error.details?.batchId ? { batchId: error.details.batchId } : {}),
+      });
     }
   }
   return { batchId, requests, skipped };
@@ -245,25 +360,28 @@ export async function approveRequest({ auth, project, request, role, req, asOf =
     if (updated && project.integrationType === 'webhook') {
       await enqueue('webhook.restore', { recovery: String(updated._id) }, { maxAttempts: DELIVERY_ATTEMPTS, dedupeKey: `restore:${updated._id}`, session });
     }
+    if (updated) await writeAudit({ action: 'recovery.approved', auth, project: project._id, target: request.publicId, req }, session);
     return updated;
   });
   if (!approved) throw conflict('NOT_PENDING', 'This restore was already handled');
-  await audit({ action: 'recovery.approved', auth, project: project._id, target: request.publicId, req });
   return approved;
 }
 
 /** Cancelling is possible until the customer's application has started. */
 export async function cancelRequest({ auth, project, request, req }) {
-  const cancelled = await RecoveryRequest.findOneAndUpdate(
-    { _id: request._id, status: { $in: ['PENDING_APPROVAL', 'QUEUED'] } },
-    {
-      $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '' },
-      $push: { timeline: { at: new Date(), status: 'CANCELLED', note: 'Cancelled', by: personFrom(auth).name } },
-    },
-    { returnDocument: 'after' },
-  );
+  const cancelled = await inTransaction(async (session) => {
+    const updated = await RecoveryRequest.findOneAndUpdate(
+      { _id: request._id, status: { $in: ['PENDING_APPROVAL', 'QUEUED'] } },
+      {
+        $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '' },
+        $push: { timeline: { at: new Date(), status: 'CANCELLED', note: 'Cancelled', by: personFrom(auth).name } },
+      },
+      { returnDocument: 'after', session },
+    );
+    if (updated) await writeAudit({ action: 'recovery.cancelled', auth, project: project._id, target: request.publicId, req }, session);
+    return updated;
+  });
   if (!cancelled) throw conflict('CANNOT_CANCEL', 'This restore already started or finished');
-  await audit({ action: 'recovery.cancelled', auth, project: project._id, target: request.publicId, req });
   return cancelled;
 }
 
@@ -439,11 +557,14 @@ async function finish(request, project, { status, error, warning, conflict: conf
       updated.resultEventId = event.publicId;
       await RecoveryRequest.updateOne({ _id: updated._id }, { resultEventId: event.publicId }, { session });
     }
+    if (updated) {
+      await writeAudit({ action: `recovery.${status.toLowerCase()}`, actor: { label: 'system' }, project: project._id, target: request.publicId }, session);
+      await queueFollowUp(updated, 'finished', session);
+    }
     return updated;
   });
   if (!finished) return RecoveryRequest.findById(request._id);
-  await audit({ action: `recovery.${status.toLowerCase()}`, actor: { label: 'system' }, project: project._id, target: request.publicId });
-  await notifyOutcome(finished, project);
+  await followUpNow(finished, project, 'finished');
   return finished;
 }
 
@@ -524,7 +645,7 @@ async function notifyOutcome(request, project) {
   if (!users.length) users.push(...await projectOwnerIds(project));
   const ok = request.status === 'SUCCEEDED';
   await notify({
-    users, project, type: ok ? 'recovery.succeeded' : 'recovery.failed',
+    dedupeKey: `recovery.finished:${request.publicId}`, users, project, type: ok ? 'recovery.succeeded' : 'recovery.failed',
     title: ok ? `Restored ${describe(request)}` : `Restore ${request.status === 'CONFLICT' ? 'stopped by a conflict' : 'failed'} for ${describe(request)}`,
     body: ok ? restoredBody(request) : request.error?.message,
     link: link(request), subject: { resource: request.resource, resourceId: request.resourceId },

@@ -1,6 +1,19 @@
 # Deployment
 
-The API is a Node.js process, the worker is the same code started with `worker.js`, and the web app is a folder of static files. The only required service is MongoDB as a **replica set** (Atlas, or one node as in the Compose file). In production the API refuses to start on a database without transactions, with a missing secret, with `ALLOW_PRIVATE_WEBHOOKS=true`, or with an `APP_URL` that is not HTTPS.
+The API is a Node.js process, the worker is the same code started with `worker.js`, and the web app is a folder of static files. The only required service is MongoDB as a **replica set** (Atlas, or one node as in the Compose file). In production the API refuses to start on a database without transactions, with a missing secret, with `ALLOW_PRIVATE_WEBHOOKS=true`, with an `APP_URL` that is not HTTPS, without an `SMTP_URL` (unless `EMAIL_DISABLED=true`), or with `RATE_LIMIT_STORE=memory`. The startup error names the setting, never its value.
+
+Every write waits for a majority of the replica set (`writeConcern: { w: 'majority', wtimeoutMS: 10000 }`, set by the API and stronger than a `w=` in `MONGODB_URI`), so a failover cannot undo a change that was reported as saved.
+
+**When a majority does not confirm a write in 10 seconds** (a replica set with an arbiter that lost a data node, a secondary far behind), the write may still have been saved on the primary, and may later reach a majority or be lost in a failover. UNDO treats it as *not confirmed*, never as *not written*:
+
+- The answer is `503 WRITE_NOT_CONFIRMED` with `Retry-After: 1` and a fixed message. Logs show the code and the error's class, never the database's text.
+- A transaction is committed at most twice (the second send is safe: the server commits a transaction once). Then the request ends with `WRITE_NOT_CONFIRMED`; its work is never run a second time. A transaction that conflicted with another one is run again, for up to 30 seconds.
+- Retries are safe only where the server can tell a repeat: captures (`idempotencyKey`), restore requests and incidents from the API (`idempotencyKey`), restores requested from an incident (`idempotencyKey`, reserved before any request is made: the same batch is returned, and the same key with other records or another reason is refused, also when both arrive at once), project creation (`idempotencyKey`, per person: the same project is returned; its first key is made with it, and a secret is never shown twice: one never put in an answer and never used is replaced by a new one, otherwise the answer carries no secret), restore requests sent again by the API key that made them (another key's retry approves nothing), commit, fail and cancel of an event (same transition), restore results (a finished restore is not changed again), approvals and cancellations (only waiting requests change; a batch approval sent again after everything was handled answers with zero counts). The SDK retries its requests with the same key, and the dashboard reuses its key when the same action is pressed again. Any other request may have been saved: check the current state before sending it again. A batch of captures fails as a whole, so no item is reported as rejected when it may have been saved.
+- A restore request's audit entries are written in the same transaction as the change they record: a change confirmed late has its entry, once. Its notices (restore requested, restore finished) are a follow-up job queued in that transaction: sent right after the commit, or by the worker about a minute later when that did not happen. Notices of restores, new incidents and usage warnings carry a dedupe key, so a follow-up that runs twice sends each person one notice and one email.
+- Jobs that end with it run again later.
+
+**Email that was queued when email is turned off.** A worker with `EMAIL_DISABLED=true` (or no `SMTP_URL`) does not send email that was queued earlier and does not fail its job: the message is kept as `HELD`. Once email works again, the worker's `email.resume` job (every 15 minutes) sends held messages that are less than 24 hours old, each once. Older ones are dropped, with their text, since they can hold sign-in or reset links that have expired.
+- Measured on a replica set with a stopped secondary: a single write answers after 10 seconds, a transaction after 20. Requests wait that long while the majority is missing, so the API holds them in flight (up to `MAX_INFLIGHT_REQUESTS`) and the SDK, which waits 5 seconds per attempt, may give up first. Alert on `WRITE_NOT_CONFIRMED` in the logs: it means the database has lost its majority.
 
 ## One server with Docker Compose
 
@@ -47,13 +60,15 @@ The API is a Node.js process, the worker is the same code started with `worker.j
 
 Serve the web app and `/api` from the **same domain**. The refresh cookie is limited to it (`SameSite=Lax`). The web app expects the API under `/api/v1`.
 
+**Upgrading an installation.** In production, this version's API, worker and operator scripts (such as `reset-two-factor.js` and `worker-health.js`) all refuse to start without `SMTP_URL`, or with `RATE_LIMIT_STORE=memory`. Set an SMTP server (or, for a test stack only, `EMAIL_DISABLED=true`) and remove `RATE_LIMIT_STORE=memory` before you upgrade. At its first start the API also builds the new indexes before it starts listening: on restore requests `batchId_1_status_1`; on notifications `user_1_dedupeKey_1` (unique, partial); on emails `dedupeKey_1` (unique, partial) and `status_1_heldAt_1` (partial); on projects `createdBy_1_idempotencyKey_1` (unique, partial); and the new collection `batchreservations` with its unique `project_1_incident_1_keyDigest_1`. The partial indexes cover only new fields, so existing data cannot conflict with them, but each is still a pass over its collection, and notifications keep 180 days: until the index is built it answers nothing, not even `/health/live`. On a very large collection, give the first start a longer health-check grace period so the platform does not restart it mid-build.
+
 ## Before you go live
 
 - [ ] TLS works. Cookies are marked `Secure` in production, so sign-in fails without HTTPS.
 - [ ] `TRUST_PROXY_HOPS` equals the number of proxies in front of the API. If it is too high, callers can fake their address and avoid rate limits. If it is 0 behind a proxy, every caller shares the proxy's address; the API logs a warning once when it sees that.
-- [ ] `RATE_LIMIT_STORE` is `mongo` (the default). The API logs a warning at start-up if it is `memory` in production.
+- [ ] `RATE_LIMIT_STORE` is `mongo` (the default). The API refuses to start with `memory` in production.
 - [ ] `ENCRYPTION_KEY` is stored in a secret manager **and backed up**, together with any key in `ENCRYPTION_PREVIOUS_KEYS`. Without them, stored API, webhook and two-factor secrets are unusable.
-- [ ] A test email arrives. Without `SMTP_URL`, nobody can confirm an address or reset a password.
+- [ ] A test email arrives. The API refuses to start in production without `SMTP_URL`, but only a real message proves the address, the password and the sender (`EMAIL_FROM`). `EMAIL_DISABLED=true` is for test stacks and recovery-drill copies only: with it, nobody can confirm an address or reset a password.
 - [ ] MongoDB needs a password or is reachable only from the API.
 - [ ] Backups run with a `BACKUP_ENCRYPTION_KEY` of their own, kept apart from the backups, and a restore was tested with a drill on a test installation. See [BACKUP-AND-RECOVERY.md](BACKUP-AND-RECOVERY.md).
 - [ ] `TEST_INSTALLATION` is not set. It is only for test stacks (see [LOAD-TESTING.md](LOAD-TESTING.md)).
@@ -73,7 +88,7 @@ Serve the web app and `/api` from the **same domain**. The refresh cookie is lim
 
 - *When MongoDB cannot be reached for a count*, or does not answer within `RATE_LIMIT_STORE_TIMEOUT_MS` (1,500 ms by default), sign-in, registration, email links, password changes, account deletion and the contact form are refused with `503 RATE_LIMIT_UNAVAILABLE`, so they are never attempted without a limit. All other requests continue without a limit. Signatures, replay protection, scopes, sign-in checks, permissions and validation still apply to every request. Each process logs one warning per kind when counting starts to fail, and one line with the number of affected requests when it works again.
 - *Fixed windows* allow up to twice a limit in a short time across the end of one window and the start of the next.
-- *`RATE_LIMIT_STORE=memory`* counts in each process separately: with three instances a caller gets three times each limit, and a restart forgets every count. Use it only as an emergency fallback when MongoDB is not available for counting, and switch back. The API warns at start-up when it is used in production.
+- *`RATE_LIMIT_STORE=memory`* counts in each process separately: with three instances a caller gets three times each limit, and a restart forgets every count. It is for development and tests only: in production the API refuses to start with it. When MongoDB cannot count, the rules above apply instead.
 - *Changing `JWT_SECRET`* also changes the hash key, so all counts start again from zero. This is harmless.
 
 **Plan limits** for detection rules and project members are checked in the same transaction that creates them, so simultaneous requests cannot go past them. This needs the replica set the API already requires in production; on a standalone development database, simultaneous requests can still go past a plan limit.

@@ -8,9 +8,33 @@ const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const CLASS = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
 const DATABASE_DOWN = new Set(['MongooseServerSelectionError', 'MongoNetworkError', 'MongoServerSelectionError', 'MongoNotConnectedError', 'MongoNetworkTimeoutError']);
 
+const WRITE_CONCERN_CODES = new Set([64]); // WriteConcernFailed: the wtimeout ran out
+const WRITE_CONCERN_NAMES = new Set(['WriteConcernFailed', 'WriteConcernTimeout']);
+const hasLabel = (error, label) => typeof error?.hasErrorLabel === 'function' ? error.hasErrorLabel(label) : Array.isArray(error?.errorLabels) && error.errorLabels.includes(label);
+const isWriteConcernError = (wce) => Boolean(wce) && (WRITE_CONCERN_CODES.has(wce.code) || WRITE_CONCERN_NAMES.has(wce.codeName) || wce.errInfo?.wtimeout === true);
+
+/**
+ * A write whose outcome is not known: the database did not confirm it within the write concern's
+ * time limit (wtimeoutMS), or did not confirm a transaction's commit. The data may have been saved
+ * on the primary and may still reach a majority, or be lost in a failover. Never treat it as "not
+ * written": a retry must be one the server can deduplicate (an idempotency key, a status that has
+ * already moved on), and nothing may assume the earlier attempt did nothing.
+ */
+export function isUncertainWrite(error) {
+  if (!error || typeof error !== 'object') return false;
+  if (error.code === 'WRITE_NOT_CONFIRMED') return true;
+  if (hasLabel(error, 'UnknownTransactionCommitResult')) return true;
+  if (error.name === 'MongoWriteConcernError') return true;
+  if (isWriteConcernError(error) && /^Mongo/.test(error.name || '')) return true;
+  if (isWriteConcernError(error.writeConcernError) || isWriteConcernError(error.errorResponse?.writeConcernError)) return true;
+  const many = error.writeConcernErrors || error.result?.writeConcernErrors || error.errorResponse?.writeConcernErrors;
+  return Array.isArray(many) && many.some(isWriteConcernError);
+}
+
 /** A code safe to store: the error's own code, a numbered one, or ERROR. */
 export function errorCode(error) {
   if (!error || typeof error !== 'object') return 'ERROR';
+  if (isUncertainWrite(error)) return 'WRITE_NOT_CONFIRMED';
   if (DATABASE_DOWN.has(error.name)) return 'DATABASE_UNAVAILABLE';
   if (typeof error.code === 'string' && CODE.test(error.code)) return error.code;
   if (Number.isInteger(error.code)) return `DB_${error.code}`;
@@ -45,6 +69,7 @@ const JOB_TEXT = {
   WEBHOOK_RETRY: 'The webhook delivery did not succeed and will be tried again',
   WEBHOOK_SECRET_UNAVAILABLE: "UNDO could not read this webhook's signing secret. Nothing was sent",
   DATABASE_UNAVAILABLE: 'The database could not be reached',
+  WRITE_NOT_CONFIRMED: 'The database did not confirm a write in time. It may have been saved. A job with attempts left is tried again',
 };
 
 /** The fixed text of a stored job error. */

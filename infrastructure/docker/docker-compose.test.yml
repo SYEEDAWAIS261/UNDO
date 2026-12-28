@@ -12,6 +12,8 @@ services:
     cpus: ${API_CPUS:-2}
     environment: &test-env
       TEST_INSTALLATION: "true"
+      # A test stack sends no email. Real installations set SMTP_URL instead.
+      EMAIL_DISABLED: "true"
       # http on localhost is accepted in production mode; real installations need https.
       APP_URL: ${APP_URL:-http://localhost:8080}
       # Room for load runs: per key and per address. Production keeps the defaults.

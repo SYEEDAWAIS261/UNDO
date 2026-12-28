@@ -152,8 +152,10 @@ export async function captureBatch(project, inputs, req) {
         try {
           results[index] = { ok: true, ...(await storeEvent(project, inputs[index], req)) };
         } catch (error) {
-          // A server fault must fail the whole request so that the client retries it.
-          if (!(error instanceof AppError)) throw error;
+          // A server fault must fail the whole request so that the client retries it. So must a
+          // write whose outcome is unknown: as an item error, a client could take it as "rejected" and
+          // drop a change that was saved, or send it with another key. Retried whole, it is deduplicated.
+          if (!(error instanceof AppError) || error.code === 'WRITE_NOT_CONFIRMED') throw error;
           results[index] = { ok: false, error: { code: error.code, message: error.message } };
         }
       }

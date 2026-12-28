@@ -28,6 +28,16 @@ try {
 
 Choose `closed` for data that must always have a history, and `open` when availability matters more. The [outbox](/docs/mongodb-integration) gives you both: writes continue and nothing is lost.
 
+## When a change may or may not have been saved
+
+`503 WRITE_NOT_CONFIRMED` means UNDO's database did not confirm the change within 10 seconds: a majority of its servers did not answer in time. The change **may have been saved**. It is neither a success nor a refusal.
+
+- The server answers after 10 seconds for a single change and up to about 20 seconds for a transaction. The SDK's default `timeoutMs` is 5000, so it usually stops waiting first and retries as a network error, without seeing the 503. Either way the retry is the same.
+- The SDK sends the same request again with the same `idempotencyKey` (after the 1 second asked for by `Retry-After`, when it saw the 503). If the first one was saved, the answer is the original event with `duplicate: true`; nothing is stored twice.
+- While UNDO's database is still short of a majority, that retry gets `WRITE_NOT_CONFIRMED` too. With `failMode: 'closed'` the capture then throws once the retries are used up; with the outbox the change waits and is sent again later.
+- In your own code, never treat this error as "nothing happened" and never send the change again **with a new key**. Retry with the same key, or check the record's history first.
+- A request without an idempotency key cannot be told apart from a new one. After this error, check the current state before sending it again.
+
 ## Common codes
 
 | Status | Code | Meaning |

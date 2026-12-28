@@ -58,13 +58,16 @@ function runNode(script, args, env, { timeoutMs = 300_000 } = {}) {
 }
 
 /**
- * The environment of the API on the copy. No job worker, no email and no archive folder: the copy
+ * The environment of the API on the copy. No job worker, no email (EMAIL_DISABLED, which production
+ * requires when there is no SMTP_URL) and no archive folder: the copy
  * holds the source's queued jobs (emails, webhook restores to customers' applications), and none of
  * them may run from it.
  */
 export const copyApiEnv = (env, uri, port) => ({
   ...env, MONGODB_URI: uri, PORT: String(port), NODE_ENV: 'production', APP_URL: `http://localhost:${port}`,
-  WORKER_INLINE: 'false', SMTP_URL: '', ARCHIVE_DIR: '', LOG_LEVEL: 'error',
+  WORKER_INLINE: 'false', SMTP_URL: '', EMAIL_DISABLED: 'true', ARCHIVE_DIR: '', LOG_LEVEL: 'error',
+  // Production refuses per-process counters, whatever the operator's environment has.
+  RATE_LIMIT_STORE: 'mongo',
 });
 
 /** Starts the API on the restored copy and waits for /health/ready. Returns { readyMs, stop }. */
@@ -133,7 +136,7 @@ export async function drill({ uri, db, out, mode = 'local', compose = [], servic
       if (restored.missingKeyIds.length) throw new OpsError('KEYS_MISSING', `Keys not configured here: ${restored.missingKeyIds.join(', ')}`);
       // The same check the operator runs: every stored secret decrypts. 0: all with the current key,
       // 2: some with a configured older key (still readable). 1: something cannot be decrypted.
-      const code = await runNode('apps/api/src/scripts/rotate-secrets.js', [], { ...env, MONGODB_URI: withDb(uri, scratch), NODE_ENV: 'production', APP_URL: 'http://localhost' });
+      const code = await runNode('apps/api/src/scripts/rotate-secrets.js', [], { ...env, MONGODB_URI: withDb(uri, scratch), NODE_ENV: 'production', APP_URL: 'http://localhost', SMTP_URL: '', EMAIL_DISABLED: 'true', RATE_LIMIT_STORE: 'mongo' });
       if (![0, 2].includes(code)) throw new OpsError('SECRETS_UNREADABLE', 'Some stored secrets of the copy do not decrypt with this environment\'s keys');
       return { allCurrentKey: code === 0 };
     });

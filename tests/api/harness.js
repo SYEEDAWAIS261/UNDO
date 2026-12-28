@@ -16,10 +16,12 @@ export const sdk = require('@undo/sdk');
 export const shared = require('@undo/shared');
 export const PASSWORD = 'Correct-horse-42';
 
-export async function startApi() {
+/** appName: names this test file's connection, so a server-wide failpoint can target it alone. */
+export async function startApi({ appName } = {}) {
   const name = `undo_test_${crypto.randomBytes(5).toString('hex')}`;
   const uri = new URL(process.env.TEST_MONGODB_URI);
   uri.pathname = `/${name}`;
+  if (appName) uri.searchParams.set('appName', appName);
   await connectDatabase(uri.toString());
   await createIndexes();
   await ensurePlans();

@@ -1286,7 +1286,7 @@
           "Projects"
         ],
         "summary": "Create a project with its first API key",
-        "description": "The secret key is returned once, in this response.",
+        "description": "The secret key is returned once, in this response. With `idempotencyKey`, the same request sent again by the same person (for example after `503 WRITE_NOT_CONFIRMED`) returns the project made the first time, with `duplicate: true`, instead of a second project. A secret is never shown twice: if the first key's secret was never put in an answer and the key was never used, the key gets a new secret, returned here (the old one, never seen, stops working). Otherwise `credential` is null and `firstKey` says why: `SHOWN_BEFORE` (it was, or may have been, shown in an earlier answer) or `UNAVAILABLE` (the key was revoked or no longer exists); a new key can be made on the API keys page. The same key with any other creation value (name, description, environment, integration type or organization) is refused with 409 `IDEMPOTENCY_KEY_REUSED`.",
         "operationId": "post_projects",
         "security": [
           {
@@ -1330,6 +1330,11 @@
                   "organizationId": {
                     "type": "string",
                     "maxLength": 64
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 200
                   }
                 },
                 "required": [
@@ -5057,7 +5062,7 @@
           "Recovery"
         ],
         "summary": "Approve every waiting restore of a batch",
-        "description": "Restores requested from an incident form a batch. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.",
+        "description": "Restores requested from an incident form a batch. Sent again after every waiting restore was handled (for example after `503 WRITE_NOT_CONFIRMED`), it answers with zero counts and `alreadyHandled`, the number of the batch's restores that are no longer waiting. Where the project setting `requireStepUpForApproval` is on, a person must have confirmed a code from their authenticator app in this session within `STEP_UP_MINUTES` (`POST /me/two-factor/verify`); otherwise 403 `STEP_UP_REQUIRED`, or 403 `TWO_FACTOR_REQUIRED_FOR_APPROVAL` without two-factor authentication. API keys are not asked. One code covers the whole batch, and a refusal approves nothing.",
         "operationId": "post_recovery_batches_id_approve",
         "security": [
           {
@@ -5356,7 +5361,7 @@
           "Incidents"
         ],
         "summary": "Request restores for an incident's records",
-        "description": "Undoes the latest change of each chosen record. Creates one request per record, all in the same batch. They still need approval. Records that cannot be restored are listed in `skipped`.",
+        "description": "Undoes the latest change of each chosen record. Creates one request per record, all in the same batch. They still need approval. Records that cannot be restored are listed in `skipped`; one skipped because it already has an unfinished restore names it in `recoveryId` and, when it has one, its `batchId`. With `idempotencyKey`, sending the same request again (for example after `503 WRITE_NOT_CONFIRMED`) returns the original batch and makes no request twice; the same key with other records or another reason is refused with 409 `IDEMPOTENCY_KEY_REUSED`.",
         "operationId": "post_incidents_id_restore",
         "security": [
           {
@@ -5393,6 +5398,11 @@
                   "reason": {
                     "type": "string",
                     "maxLength": 500
+                  },
+                  "idempotencyKey": {
+                    "type": "string",
+                    "minLength": 8,
+                    "maxLength": 200
                   }
                 },
                 "required": [

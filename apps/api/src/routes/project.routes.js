@@ -38,7 +38,7 @@ export const projectRoutes = [
   },
   {
     method: 'post', path: '/projects', auth: 'user', tag, status: 201, summary: 'Create a project with its first API key',
-    description: 'The secret key is returned once, in this response.', body: v.projectCreate,
+    description: 'The secret key is returned once, in this response. With `idempotencyKey`, the same request sent again by the same person (for example after `503 WRITE_NOT_CONFIRMED`) returns the project made the first time, with `duplicate: true`, instead of a second project. A secret is never shown twice: if the first key\'s secret was never put in an answer and the key was never used, the key gets a new secret, returned here (the old one, never seen, stops working). Otherwise `credential` is null and `firstKey` says why: `SHOWN_BEFORE` (it was, or may have been, shown in an earlier answer) or `UNAVAILABLE` (the key was revoked or no longer exists); a new key can be made on the API keys page. The same key with any other creation value (name, description, environment, integration type or organization) is refused with 409 `IDEMPOTENCY_KEY_REUSED`.', body: v.projectCreate,
     handler: ({ auth, body, req }) => projects.createProject(auth, body, req),
   },
   {
