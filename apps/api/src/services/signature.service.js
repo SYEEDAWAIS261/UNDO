@@ -6,6 +6,7 @@ import { logger } from '../config/logger.js';
 import { audit } from './audit.service.js';
 import { recordApiRequest } from './usage.service.js';
 import { markSeen } from './connection.service.js';
+import { BOOKKEEPING_WRITE, NONCE_WRITE } from '../config/database.js';
 
 const { HEADERS, MAX_CLOCK_SKEW_SECONDS, isTimestampFresh, verifyRequestSignature } = shared;
 
@@ -51,7 +52,12 @@ export async function authenticateCredential(req) {
   if (credential.expiresAt && credential.expiresAt <= new Date()) throw unauthorized('This API key has expired', 'CREDENTIAL_EXPIRED');
 
   try {
-    await Nonce.create({ credential: credential._id, nonce, expiresAt: new Date(Date.now() + 2 * MAX_CLOCK_SKEW_SECONDS * 1000) });
+    // Written with the driver: Mongoose's create() passes w but drops wtimeoutMS, which would leave
+    // this write waiting for a majority with no limit at all.
+    await Nonce.collection.insertOne(
+      { credential: credential._id, nonce, expiresAt: new Date(Date.now() + 2 * MAX_CLOCK_SKEW_SECONDS * 1000) },
+      { writeConcern: NONCE_WRITE },
+    );
   } catch (error) {
     if (error.code !== 11000) throw error;
     await audit({ category: 'security', action: 'credential.replay_rejected', actor: { credential: credential._id }, project: credential.project, req });
@@ -66,7 +72,7 @@ export async function authenticateCredential(req) {
   // The restore worker asks for work every few seconds; counting that would hide real usage.
   const isPoll = req.path === '/integrations/restores/claim';
   Promise.all([
-    ApiCredential.updateOne({ _id: credential._id }, { $set: { lastUsedAt: new Date() }, $inc: { useCount: isPoll ? 0 : 1 } }),
+    ApiCredential.updateOne({ _id: credential._id }, { $set: { lastUsedAt: new Date() }, $inc: { useCount: isPoll ? 0 : 1 } }, { writeConcern: BOOKKEEPING_WRITE }),
     isPoll ? null : recordApiRequest(project),
     markSeen(project),
   ]).catch((err) => logger.warn({ err }, 'Could not record API key usage'));

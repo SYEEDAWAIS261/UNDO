@@ -145,6 +145,23 @@ describe('email turned back on', () => {
     expect(connections - before).toBe(0);
   });
 
+  it('stops resuming an email that workers keep holding: they disagree about email', async () => {
+    const before = connections;
+    const hold = (id) => run(`await email.deliverEmail('${id}', { isLastAttempt: false }); out.m = await EmailMessage.findById('${id}').lean();`, { EMAIL_DISABLED: 'true' });
+    const resume = () => run('out.r = await email.resumeHeldEmail();', { EMAIL_DISABLED: 'false' });
+    const made = await run(`out.id = String((await EmailMessage.create({ to: 'bounce@example.com', subject: 'Bounce', text: 'x', status: 'QUEUED' }))._id);`, { EMAIL_DISABLED: 'false' });
+    for (let i = 1; i <= 3; i += 1) {
+      const { m } = await hold(made.id);
+      expect(m).toMatchObject({ status: 'HELD', holds: i });
+      const { r } = await resume();
+      // Resumed after the first and second hold; after the third it stays held.
+      expect(r.resumed).toBe(i < 3 ? 1 : 0);
+    }
+    const { m } = await run(`out.m = await EmailMessage.findById('${made.id}').lean();`, { EMAIL_DISABLED: 'false' });
+    expect(m.status).toBe('HELD');
+    expect(connections - before).toBe(0);
+  });
+
   it('makes one email for one dedupe key, however often it is asked for', async () => {
     const out = await run(`
       for (let i = 0; i < 3; i += 1) await email.sendEmail({ to: 'once@example.com', subject: 'Once', text: 'x', dedupeKey: 'test:once' });

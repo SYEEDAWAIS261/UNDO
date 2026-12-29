@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { RateLimitCounter } from '../models/index.js';
 import { env } from '../config/env.js';
+import { BOOKKEEPING_WRITE } from '../config/database.js';
 
 /** The store could not be reached in time. The limiter decides whether to refuse or allow. */
 export class RateLimitStoreError extends Error {
@@ -68,7 +69,7 @@ export class MongoRateLimitStore {
     const add = () => RateLimitCounter.collection.findOneAndUpdate(
       { _id: id },
       { $inc: { count: 1 }, $setOnInsert: { expiresAt } },
-      { upsert: true, returnDocument: 'after', maxTimeMS: this.timeoutMs },
+      { upsert: true, returnDocument: 'after', maxTimeMS: this.timeoutMs, writeConcern: BOOKKEEPING_WRITE },
     );
     const doc = await this.#run(async () => {
       try {
@@ -84,11 +85,11 @@ export class MongoRateLimitStore {
 
   async decrement(key) {
     const { id } = this.#window(key);
-    await this.#run(() => RateLimitCounter.collection.updateOne({ _id: id, count: { $gt: 0 } }, { $inc: { count: -1 } }, { maxTimeMS: this.timeoutMs }));
+    await this.#run(() => RateLimitCounter.collection.updateOne({ _id: id, count: { $gt: 0 } }, { $inc: { count: -1 } }, { maxTimeMS: this.timeoutMs, writeConcern: BOOKKEEPING_WRITE }));
   }
 
   async resetKey(key) {
     const { id } = this.#window(key);
-    await this.#run(() => RateLimitCounter.collection.deleteOne({ _id: id }, { maxTimeMS: this.timeoutMs }));
+    await this.#run(() => RateLimitCounter.collection.deleteOne({ _id: id }, { maxTimeMS: this.timeoutMs, writeConcern: BOOKKEEPING_WRITE }));
   }
 }

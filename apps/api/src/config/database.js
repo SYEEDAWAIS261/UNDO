@@ -28,13 +28,40 @@ export class WriteNotConfirmedError extends AppError {
 }
 let closing = false;
 
-export async function connectDatabase(uri = env.MONGODB_URI) {
+/*
+ * Write concern per kind of write. Everything not listed keeps the connection's majority with
+ * WRITE_TIMEOUT_MS. While no majority answers, each such write holds a pool connection for that long.
+ *
+ * - BOOKKEEPING ({ w: 1 }): rate-limit counters, API key last use and use count, API request counts,
+ *   a project's last-seen time. Counters and timestamps only: a failover that rolls back a few of
+ *   them loses a few counts or a newer timestamp. One is also read for a decision: an API key's last
+ *   use is a second guard in a project creation's retry (firstKeyAgain), which never gives a used key
+ *   a new secret. The first guard there is the key's "delivered" mark, a majority write confirmed
+ *   before any secret leaves the server, so a rolled-back last use cannot make a key in use look
+ *   new. Confirmed by the primary alone, they never wait for a majority, so they do not fill the
+ *   pool during an outage, and rate limits keep counting then instead of being left without a store.
+ * - NONCE (majority, 2 s): replay protection stays a majority write, so a failover cannot forget a
+ *   nonce and accept the same signed request twice. It waits 2 s instead of 10: while no majority
+ *   answers, every signed request, reads included, is refused after 2 s instead of holding a
+ *   connection for 10 (a signed read cannot be served without its nonce being confirmed).
+ */
+export const BOOKKEEPING_WRITE = { w: 1 };
+export const NONCE_WRITE = { w: 'majority', wtimeoutMS: 2000 };
+
+/**
+ * `pool` overrides the pool settings (tests). waitQueueTimeoutMS bounds how long a request waits for a
+ * free connection when all are busy; it then fails as DATABASE_UNAVAILABLE instead of waiting with no end.
+ */
+export async function connectDatabase(uri = env.MONGODB_URI, pool = {}) {
   // Writes are acknowledged once a majority of the replica set has them, so a failover cannot roll
   // back an event or a restore that was already reported as saved. Set here, not left to the
   // cluster's default (w:1 on a replica set with an arbiter), and it wins over a w= in the URI.
   // A majority that does not answer within WRITE_TIMEOUT_MS gives an error instead of a wait with
   // no end. Such a write may still have been saved: see isUncertainWrite() and WRITE_NOT_CONFIRMED.
-  await mongoose.connect(uri, { serverSelectionTimeoutMS: 8000, autoIndex: false, writeConcern: { w: 'majority', wtimeoutMS: WRITE_TIMEOUT_MS } });
+  await mongoose.connect(uri, {
+    serverSelectionTimeoutMS: 8000, autoIndex: false, writeConcern: { w: 'majority', wtimeoutMS: WRITE_TIMEOUT_MS },
+    maxPoolSize: env.MONGODB_MAX_POOL_SIZE, waitQueueTimeoutMS: env.MONGODB_WAIT_QUEUE_TIMEOUT_MS, ...pool,
+  });
   const hello = await mongoose.connection.db.admin().command({ hello: 1 });
   transactional = Boolean(hello.setName || hello.msg === 'isdbgrid');
   if (!transactional) {

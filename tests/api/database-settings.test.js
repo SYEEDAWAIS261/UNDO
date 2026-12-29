@@ -4,7 +4,7 @@ import { spawn } from 'node:child_process';
 import mongoose from 'mongoose';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createAccount, startApi } from './harness.js';
-import { RecoveryRequest } from '../../apps/api/src/models/index.js';
+import { BatchReservation, RecoveryRequest } from '../../apps/api/src/models/index.js';
 
 let api;
 beforeAll(async () => { api = await startApi(); await createAccount(api); });
@@ -39,6 +39,14 @@ const withDb = (name, extra = '') => {
 };
 
 describe('write concern', () => {
+  it('bounds the pool and the wait for a free connection by default', () => {
+    const { maxPoolSize, waitQueueTimeoutMS } = mongoose.connection.getClient().options;
+    // The defaults, unless the environment sets its own.
+    expect({ maxPoolSize, waitQueueTimeoutMS }).toEqual({
+      maxPoolSize: Number(process.env.MONGODB_MAX_POOL_SIZE || 100), waitQueueTimeoutMS: Number(process.env.MONGODB_WAIT_QUEUE_TIMEOUT_MS || 5000),
+    });
+  });
+
   it('is majority for the API connection', () => {
     expect(mongoose.connection.getClient().options.writeConcern).toMatchObject({ w: 'majority' });
   });
@@ -77,6 +85,14 @@ describe('indexes', () => {
     });
     expect(plan(update)).toContain('batchId_1_status_1');
     expect(plan(update)).not.toContain('COLLSCAN');
+  });
+
+  it('expire batch reservations after 90 days', async () => {
+    const indexes = await BatchReservation.collection.indexes();
+    const ttl = indexes.find((i) => i.key.createdAt === 1);
+    expect(ttl?.expireAfterSeconds).toBe(90 * 86400);
+    // The unique key is still there: expiry does not weaken the reservation while it lasts.
+    expect(indexes.find((i) => i.key.keyDigest === 1)).toMatchObject({ unique: true });
   });
 
   it('leave requests without a batch out of the batch index', async () => {

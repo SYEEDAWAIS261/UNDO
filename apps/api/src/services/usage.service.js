@@ -1,18 +1,21 @@
 import { Project, ProjectMember, Subscription, UsageRecord } from '../models/index.js';
 import { AppError } from '../utils/errors.js';
 import { enqueue } from '../jobs/queue.js';
+import { BOOKKEEPING_WRITE } from '../config/database.js';
 import { getPlan } from './plan.service.js';
 
 const dayKey = (date = new Date()) => date.toISOString().slice(0, 10);
 const monthStart = () => `${dayKey().slice(0, 7)}-01`;
 
-const increment = (project, inc) => UsageRecord.updateOne(
+const increment = (project, inc, options = {}) => UsageRecord.updateOne(
   { project: project._id, day: dayKey() },
   { $inc: inc, $setOnInsert: { organization: project.organization } },
-  { upsert: true },
+  { upsert: true, ...options },
 );
 
-export const recordApiRequest = (project) => increment(project, { apiRequests: 1 });
+// A count shown in the dashboard, not used for limits: bookkeeping (see config/database.js). Event
+// counts below stay majority writes, since monthly limits are checked against them.
+export const recordApiRequest = (project) => increment(project, { apiRequests: 1 }, { writeConcern: BOOKKEEPING_WRITE });
 
 export async function recordEvents(project, events, bytes) {
   if (!events) return;

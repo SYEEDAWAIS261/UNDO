@@ -102,6 +102,25 @@ describe('production refuses to start', () => {
     expect(output).not.toContain(SMTP_PASSWORD);
   });
 
+  it('warns in the worker too when email is disabled in production', async () => {
+    const child = spawn(process.execPath, ['apps/api/src/worker.js'], {
+      env: { PATH: process.env.PATH, ...good, EMAIL_DISABLED: 'true', MONGODB_URI: process.env.TEST_MONGODB_URI.replace('/?', '/undo_test_email_off_worker?') },
+    });
+    running.add(child);
+    let output = '';
+    const seen = await new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(false), STOP_AFTER_MS);
+      const look = (c) => { output += c; if (output.includes('Worker: EMAIL_DISABLED is on')) { clearTimeout(timer); resolve(true); } };
+      child.stdout.on('data', look);
+      child.stderr.on('data', look);
+    });
+    await new Promise((resolve) => { child.once('close', resolve); stop(child); });
+    running.delete(child);
+    expect(seen).toBe(true);
+    expect(output).toContain('UNDO worker is running');
+    expect(output).not.toContain(SMTP_PASSWORD);
+  });
+
   it('sends no email when EMAIL_DISABLED is true, even with an SMTP server set', async () => {
     const script = "const { env } = await import('./apps/api/src/config/env.js'); console.log(JSON.stringify({ configured: env.emailConfigured, outbox: env.devOutbox }));";
     const read = (overrides) => new Promise((resolve) => {

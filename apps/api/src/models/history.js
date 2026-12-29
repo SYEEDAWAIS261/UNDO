@@ -158,13 +158,21 @@ export const RecoveryRequest = define('RecoveryRequest', {
  * request, so it exists even when every record is skipped. It names the batch and holds a digest
  * of what was asked: the same key with other input is refused, also when both arrive at once.
  */
+export const RESERVATION_DAYS = 90;
 export const BatchReservation = define('BatchReservation', {
   project: ref('Project', { required: true }),
   incident: ref('Incident', { required: true }),
   keyDigest: { type: String, required: true },
   inputDigest: { type: String, required: true },
   batchId: { type: String, required: true },
-}, { indexes: [[{ project: 1, incident: 1, keyDigest: 1 }, { unique: true }]] });
+}, {
+  indexes: [
+    [{ project: 1, incident: 1, keyDigest: 1 }, { unique: true }],
+    // Kept for 90 days. A retry with the same key after that finds its requests by their own keys
+    // (same batch, nothing twice), but other input with that key is no longer refused.
+    [{ createdAt: 1 }, { expireAfterSeconds: RESERVATION_DAYS * 86400 }],
+  ],
+});
 
 export const Incident = define('Incident', {
   publicId: publicIdField('inc'),

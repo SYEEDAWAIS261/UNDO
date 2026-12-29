@@ -17,15 +17,19 @@ export const shared = require('@undo/shared');
 export const PASSWORD = 'Correct-horse-42';
 
 /** appName: names this test file's connection, so a server-wide failpoint can target it alone. */
-export async function startApi({ appName } = {}) {
+/**
+ * `worker: false` starts no worker, for a test that starts its own at a moment it chooses. `pool`
+ * overrides the MongoDB pool options (a small pool, command monitoring).
+ */
+export async function startApi({ appName, worker = true, pool } = {}) {
   const name = `undo_test_${crypto.randomBytes(5).toString('hex')}`;
   const uri = new URL(process.env.TEST_MONGODB_URI);
   uri.pathname = `/${name}`;
   if (appName) uri.searchParams.set('appName', appName);
-  await connectDatabase(uri.toString());
+  await connectDatabase(uri.toString(), pool);
   await createIndexes();
   await ensurePlans();
-  const stopWorker = startWorker(handlers);
+  const stopWorker = worker ? startWorker(handlers) : async () => {};
   const server = createApp().listen(0);
   await new Promise((resolve) => { server.once('listening', resolve); });
   const origin = `http://127.0.0.1:${server.address().port}`;

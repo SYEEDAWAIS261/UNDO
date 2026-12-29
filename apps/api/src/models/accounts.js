@@ -176,6 +176,8 @@ export const EmailMessage = define('EmailMessage', {
   error: String,
   sentAt: Date,
   heldAt: Date,
+  /** How often it was held. Held again after a resume means workers disagree about email; see resumeHeldEmail. */
+  holds: Number,
   /** Present when the same email may be asked for again after a retry: one message per key. */
   dedupeKey: String,
 }, {

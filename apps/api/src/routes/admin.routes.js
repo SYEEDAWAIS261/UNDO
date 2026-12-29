@@ -68,22 +68,26 @@ export const adminRoutes = [
       const started = performance.now();
       await mongoose.connection.db.admin().ping();
       const databaseLatencyMs = Math.round((performance.now() - started) * 10) / 10;
-      const [jobs, oldest, failedEmails, workers] = await Promise.all([
+      const [jobs, oldest, failedEmails, workers, deadLastDay, heldEmails] = await Promise.all([
         Job.aggregate([{ $group: { _id: '$status', count: { $sum: 1 } } }]),
         Job.findOne({ status: 'queued', runAt: { $lte: new Date() } }).sort({ runAt: 1 }).lean(),
         EmailMessage.countDocuments({ status: 'FAILED' }),
         WorkerHeartbeat.find().sort({ seenAt: -1 }).limit(50).lean(),
+        Job.aggregate([{ $match: { status: 'dead', finishedAt: { $gte: new Date(Date.now() - 86400_000) } } }, { $group: { _id: '$type', count: { $sum: 1 } } }]),
+        EmailMessage.countDocuments({ status: 'HELD' }),
       ]);
       const seconds = (date) => Math.round((Date.now() - date.getTime()) / 1000);
       return {
         databaseLatencyMs, transactions: hasTransactions(), uptimeSeconds: Math.round(process.uptime()), nodeVersion: process.version,
         memoryMb: Math.round(process.memoryUsage().rss / 1048576), loadAverage: os.loadavg()[0],
         jobs: { queued: 0, running: 0, succeeded: 0, dead: 0, ...Object.fromEntries(jobs.map((j) => [j._id, j.count])) },
+        // Jobs that gave up in the last 24 hours, by type: anything here needs a look (and an alert).
+        deadLastDay: Object.fromEntries(deadLastDay.map((j) => [j._id, j.count])),
         oldestWaitingJobSeconds: oldest ? Math.round((Date.now() - oldest.runAt.getTime()) / 1000) : 0,
         // Workers that reported in the last day. One silent for more than 90 seconds is down.
         workers: workers.map((w) => ({ host: w.host, lastSeenSeconds: seconds(w.seenAt), jobsRunning: w.jobsRunning, up: Date.now() - w.seenAt.getTime() <= WORKER_STALE_MS })),
         workerLastSeenSeconds: workers.length ? seconds(workers[0].seenAt) : null,
-        email: { configured: env.emailConfigured, disabled: env.EMAIL_DISABLED, failed: failedEmails }, payments: 'not configured', environment: env.NODE_ENV,
+        email: { configured: env.emailConfigured, disabled: env.EMAIL_DISABLED, failed: failedEmails, held: heldEmails }, payments: 'not configured', environment: env.NODE_ENV,
       };
     },
   },

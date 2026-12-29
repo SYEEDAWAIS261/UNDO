@@ -37,6 +37,7 @@ Choose `closed` for data that must always have a history, and `open` when availa
 - While UNDO's database is still short of a majority, that retry gets `WRITE_NOT_CONFIRMED` too. With `failMode: 'closed'` the capture then throws once the retries are used up; with the outbox the change waits and is sent again later.
 - In your own code, never treat this error as "nothing happened" and never send the change again **with a new key**. Retry with the same key, or check the record's history first.
 - A request without an idempotency key cannot be told apart from a new one. After this error, check the current state before sending it again.
+- `503 DATABASE_UNAVAILABLE` on a request that changes something means the same: the database stopped answering, and the change may or may not have been saved. Retry it the same way.
 
 ## Common codes
 

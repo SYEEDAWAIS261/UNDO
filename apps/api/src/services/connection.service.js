@@ -1,6 +1,7 @@
 import { Project } from '../models/index.js';
 import { projectOwnerIds } from './access.service.js';
 import { notify } from './notification.service.js';
+import { BOOKKEEPING_WRITE } from '../config/database.js';
 
 const CONNECTED_WITHIN_MS = 24 * 3600_000;
 
@@ -28,5 +29,6 @@ export async function markSeen(project, extra = {}) {
       return;
     }
   }
-  await Project.updateOne({ _id: project._id }, { $set: { 'connection.lastSeenAt': now, ...set } });
+  // Bookkeeping (config/database.js); the first-seen write above, which sends a notice, stays majority.
+  await Project.updateOne({ _id: project._id }, { $set: { 'connection.lastSeenAt': now, ...set } }, { writeConcern: BOOKKEEPING_WRITE });
 }

@@ -231,6 +231,10 @@ describe('incident restore', () => {
     const perRequest = (await fired()) - 1;
     expect(perRequest).toBeGreaterThan(0);
 
+    // A person cancels one of A's requests: that one stays cancelled, with its key, whatever follows.
+    const byPerson = byA[1];
+    await account.post(`/recovery/requests/${byPerson.publicId}/cancel`).expect(200);
+
     // Attempt B, the same key: records 1-3 are found, record 4 is made by B, and the privacy check
     // of record 5 fails. B must cancel its own request for record 4 and nothing of A's.
     await idle();
@@ -242,18 +246,33 @@ describe('incident restore', () => {
     expect(b.body.error.code).toBe('PRIVACY_CHECK_UNAVAILABLE');
     const after = await RecoveryRequest.find({ project: pid, batchId: byA[0].batchId }).lean();
     expect(after).toHaveLength(4);
-    for (const r of byA) expect(after.find((x) => String(x._id) === String(r._id)).status).toBe('PENDING_APPROVAL');
+    const find = (r) => after.find((x) => String(x._id) === String(r._id));
+    for (const r of [byA[0], byA[2]]) expect(find(r)).toMatchObject({ status: 'PENDING_APPROVAL', idempotencyKey: r.idempotencyKey });
+    // The person's cancellation is untouched: same status, same key.
+    expect(find(byPerson)).toMatchObject({ status: 'CANCELLED', idempotencyKey: byPerson.idempotencyKey });
     const byB = after.filter((r) => !byA.some((x) => String(x._id) === String(r._id)));
     expect(byB).toHaveLength(1);
     expect(byB[0].status).toBe('CANCELLED');
     expect(byB[0].activeKey).toBeUndefined();
+    // Cancelled by UNDO for this attempt: its key is released, so a retry makes the record again.
+    expect(byB[0].idempotencyKey).toBeUndefined();
 
-    // With privacy back, the same key finishes the batch: A's three, B's cancelled one reported as
-    // such, and the fifth record made now.
+    // With privacy back, the same key finishes the batch: A's two waiting requests, record 4 made
+    // again, record 5 made now. Only the person's cancellation is reported as skipped.
     const c = (await account.post(`/incidents/${incident.id}/restore`, body).expect(201)).body.data;
     expect(c).toMatchObject({ batchId: byA[0].batchId, requested: 4 });
-    expect(c.skipped).toEqual([expect.objectContaining({ code: 'RECOVERY_CANCELLED', recoveryId: byB[0].publicId })]);
-    expect(await RecoveryRequest.countDocuments({ project: pid, batchId: byA[0].batchId })).toBe(5);
+    expect(c.skipped).toEqual([expect.objectContaining({ code: 'RECOVERY_CANCELLED', recoveryId: byPerson.publicId })]);
+    const final = await RecoveryRequest.find({ project: pid, batchId: byA[0].batchId }).lean();
+    expect(final).toHaveLength(6);
+    const waiting = final.filter((r) => r.status === 'PENDING_APPROVAL');
+    expect(waiting).toHaveLength(4);
+    expect(new Set(waiting.map((r) => r.resourceId)).size).toBe(4);
+    expect(waiting.map((r) => String(r._id))).not.toContain(String(byB[0]._id));
+    expect(waiting.some((r) => r.resourceId === byB[0].resourceId)).toBe(true);
+    // Sent again once more: the same batch, nothing new.
+    const d = (await account.post(`/incidents/${incident.id}/restore`, body).expect(201)).body.data;
+    expect(d).toMatchObject({ batchId: byA[0].batchId, requested: 4 });
+    expect(await RecoveryRequest.countDocuments({ project: pid, batchId: byA[0].batchId })).toBe(6);
   });
 
   failpointIt('without a key, a retry names the request and batch it found instead of hiding them', async () => {
@@ -430,6 +449,19 @@ describe('a restore request sent again by another API key', () => {
 });
 
 describe('a late follow-up', () => {
+  it('sends no notice for a project deleted meanwhile', async () => {
+    const doc = await products.create({ name: 'Stool', price: 40 }, admin);
+    await products.update(doc._id, { price: 3 }, admin);
+    await outbox.flush();
+    const [event] = (await undo.getHistory({ resource: 'product', resourceId: String(doc._id) })).events;
+    const preview = (await undo.http.request('POST', '/recovery/preview', { body: { eventId: event.id } })).data;
+    const { data } = await undo.http.request('POST', '/recovery/requests', { body: { eventId: event.id, expectedVersion: preview.currentVersion } });
+    await Notification.deleteMany({ link: `/app/recovery/${data.id}` });
+    await Project.updateOne({ publicId: project.id }, { $set: { deletedAt: new Date() } });
+    expect(await runFollowUpJobs(await RecoveryRequest.findOne({ publicId: data.id }), 'requested')).toBe(1);
+    expect(await Notification.countDocuments({ link: `/app/recovery/${data.id}` })).toBe(0);
+  });
+
   it('sends no approver notice for a request that was cancelled meanwhile', async () => {
     const doc = await products.create({ name: 'Chair', price: 40 }, admin);
     await products.update(doc._id, { price: 3 }, admin);

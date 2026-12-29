@@ -64,8 +64,11 @@ export async function createProject(auth, input, req) {
       return { project: created, credential, issue };
     });
   } catch (error) {
-    // The same key sent twice at once: the second waits for the first and then finds its project.
-    if (error.code !== 11000 || !input.idempotencyKey) throw error;
+    // The same key sent twice at once: the second waits for the first, then fails on the key's unique
+    // index, or earlier on the plan limit, which now counts the first one's project. Either way the
+    // first one's project is the answer. Nothing else is: an unconfirmed commit of this request stays
+    // 503 (a project known only on the primary is not reported as made), and other refusals stand.
+    if (!input.idempotencyKey || !(error.code === 11000 || error.code === 'PLAN_LIMIT_REACHED')) throw error;
     const earlier = await Project.findOne({ createdBy: auth.user._id, idempotencyKey: input.idempotencyKey });
     if (!earlier) throw error;
     return createdAgain(earlier, auth, input, organization, organizations, req);
@@ -124,8 +127,11 @@ async function firstKeyAgain(project, auth, req) {
  */
 async function createdAgain(earlier, auth, input, organization, organizations, req) {
   if (!organizations.some((o) => String(o._id) === String(earlier.organization))) throw notFound('Organization');
-  // Every value a creation is made from, as stored (the validator trims and fills in defaults).
-  const same = String(earlier.organization) === String(organization._id) && earlier.name === input.name
+  // Every value a creation is made from, as stored (the validator trims and fills in defaults). Without
+  // organizationId the first one chose the person's default organization, which can change between
+  // the two: the organization it chose then (still theirs, checked above) is the same request.
+  const sameOrganization = !input.organizationId || String(earlier.organization) === String(organization._id);
+  const same = sameOrganization && earlier.name === input.name
     && (earlier.description || '') === (input.description || '')
     && earlier.environment === input.environment && earlier.integrationType === input.integrationType;
   if (!same || earlier.deletedAt) {

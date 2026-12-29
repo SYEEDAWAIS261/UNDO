@@ -95,7 +95,9 @@ async function sendFollowUp(request, project, step) {
 export async function runFollowUp({ recovery, step }) {
   const request = await RecoveryRequest.findById(recovery);
   if (!request) return;
-  const project = await Project.findById(request.project);
+  // A project deleted meanwhile gets no notice: its pages no longer open. The audit entry was made
+  // with the change itself.
+  const project = await Project.findOne({ _id: request.project, deletedAt: null });
   if (!project) return;
   await sendFollowUp(request, project, step);
 }
@@ -257,9 +259,12 @@ export async function createBatch({ auth, project, events, input, incident, req,
       } else requests.push(request);
     } catch (error) {
       if (isPrivacyUnavailable(error)) {
-        // Only the requests this attempt made: another attempt with the same key keeps its own.
+        // Only the requests this attempt made, and only while still waiting: another attempt's, and
+        // one a person cancelled meanwhile, keep their status and key. These lose their key too, so
+        // the same request sent again makes them anew instead of finding them cancelled: all or
+        // nothing about privacy holds for the retry as well.
         await RecoveryRequest.updateMany({ _id: { $in: made }, project: project._id, status: 'PENDING_APPROVAL' }, {
-          $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '' },
+          $set: { status: 'CANCELLED', finishedAt: new Date() }, $unset: { activeKey: '', idempotencyKey: '' },
           $push: { timeline: { at: new Date(), status: 'CANCELLED', note: 'Cancelled: UNDO could not check which fields are private' } },
         });
         throw error;

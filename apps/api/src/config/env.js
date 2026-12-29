@@ -55,6 +55,9 @@ const schema = z.object({
   /** mongo: counters shared by every API process. memory: per process, development and tests only (refused in production). */
   RATE_LIMIT_STORE: z.enum(['mongo', 'memory']).default('mongo'),
   RATE_LIMIT_STORE_TIMEOUT_MS: int(1500),
+  // The MongoDB connection pool of each process, and how long a request may wait for a free connection.
+  MONGODB_MAX_POOL_SIZE: int(100),
+  MONGODB_WAIT_QUEUE_TIMEOUT_MS: int(5000),
   MAX_EVENT_BYTES: int(256 * 1024),
   /** API requests one process works on at once. Past it, new ones are refused with 503 and Retry-After. */
   MAX_INFLIGHT_REQUESTS: int(256),

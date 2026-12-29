@@ -9,6 +9,7 @@ import { startWorker } from './jobs/queue.js';
 import { markInstallation } from './services/installation.service.js';
 import { handlers, schedule } from './jobs/handlers.js';
 import { startupFailure } from './utils/safe-error.js';
+import { warnAboutEmail } from './services/email.service.js';
 
 async function start() {
   await connectDatabase();
@@ -23,7 +24,7 @@ async function start() {
     warnAboutSecretKeys(logger, 'API');
     warnAboutRateLimitStore(logger);
     if (env.TEST_INSTALLATION && env.isProduction) logger.warn('TEST_INSTALLATION is on: load tests and recovery drills accept this installation as a target. Turn it off for a real installation');
-    if (env.EMAIL_DISABLED && env.isProduction) logger.warn('EMAIL_DISABLED is on: no email is sent, so nobody can confirm an address, reset a password or hear about a restore. Turn it off and set SMTP_URL for a real installation');
+    warnAboutEmail(logger, 'API');
   });
   server.on('error', (err) => {
     const known = startupFailure(err);

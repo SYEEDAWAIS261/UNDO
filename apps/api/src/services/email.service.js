@@ -13,6 +13,18 @@ const SEND_ATTEMPTS = 6;
  * dropped: they may hold a sign-in or reset link that has expired, or news that is no longer new.
  */
 export const HELD_SEND_WITHIN_MS = 24 * 3600_000;
+/**
+ * A message held this often is not resumed again. Held again right after a resume means a worker
+ * with EMAIL_DISABLED (or no SMTP_URL) shares this database with one that sends: without a limit it
+ * would go back and forth every 15 minutes. It then waits as HELD until it is dropped, and is counted
+ * in the admin health page (email.held).
+ */
+export const MAX_HOLDS = 3;
+
+/** Logged once at the start of each API and worker process in production with email off. */
+export function warnAboutEmail(log, who = 'API') {
+  if (env.EMAIL_DISABLED && env.isProduction) log.warn(`${who}: EMAIL_DISABLED is on: no email is sent, so nobody can confirm an address, reset a password or hear about a restore. Turn it off and set SMTP_URL for a real installation`);
+}
 
 const queueSend = (id, dedupeKey, session = null) => enqueue('email.send', { id: String(id) }, { maxAttempts: SEND_ATTEMPTS, session, ...(dedupeKey ? { dedupeKey } : {}) });
 const tooOld = (message, now = Date.now()) => message.heldAt && message.createdAt.getTime() < now - HELD_SEND_WITHIN_MS;
@@ -57,8 +69,12 @@ export async function deliverEmail(id, { isLastAttempt }) {
   if (!transport) {
     // Queued while email worked; this process has EMAIL_DISABLED or no SMTP_URL. Nothing is sent and
     // the job ends here, without failing six times. The message waits as HELD (resumeHeldEmail).
-    await EmailMessage.updateOne({ _id: id, status: 'QUEUED' }, { $set: { status: 'HELD', heldAt: new Date() } });
-    logger.warn({ subject: message.subject }, env.EMAIL_DISABLED ? 'Email held: EMAIL_DISABLED=true' : 'Email held: SMTP_URL is not configured');
+    await EmailMessage.updateOne({ _id: id, status: 'QUEUED' }, { $set: { status: 'HELD', heldAt: new Date() }, $inc: { holds: 1 } });
+    if (message.holds) {
+      logger.warn({ holds: message.holds + 1 }, 'Email held again after it was resumed: a worker without email shares this database with one that sends. Give every worker the same EMAIL_DISABLED and SMTP_URL');
+      if (message.holds + 1 >= MAX_HOLDS) logger.error({ holds: message.holds + 1 }, 'Email held too often: it is no longer resumed and is dropped 24 hours after it was made');
+    }
+    else logger.warn({ subject: message.subject }, env.EMAIL_DISABLED ? 'Email held: EMAIL_DISABLED=true' : 'Email held: SMTP_URL is not configured');
     return;
   }
   // Held once and resumed, but its job only ran after the hold limit (retries, a long queue).
@@ -87,7 +103,7 @@ export async function resumeHeldEmail(now = new Date()) {
   const dropped = await EmailMessage.updateMany({ status: 'HELD', createdAt: { $lt: cutoff } }, DROP);
   let resumed = 0;
   if (transport) {
-    const held = await EmailMessage.find({ status: 'HELD', createdAt: { $gte: cutoff } }).select('_id heldAt').limit(500).lean();
+    const held = await EmailMessage.find({ status: 'HELD', createdAt: { $gte: cutoff }, holds: { $not: { $gte: MAX_HOLDS } } }).select('_id heldAt').limit(500).lean();
     for (const m of held) {
       // Together or not at all: a message marked QUEUED always has its job, and is never stranded.
       const back = await inTransaction(async (session) => {

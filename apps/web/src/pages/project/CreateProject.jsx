@@ -33,7 +33,19 @@ export default function CreateProject() {
         <form className="form-stack" noValidate onSubmit={form.submit(async (v) => {
           const body = { ...v, organizationId: v.organizationId || undefined };
           // The same details sent again (after an error) reuse the key, so no second project is made.
-          const { data } = await api.post('/projects', { ...body, idempotencyKey: createKey.keyFor(body) });
+          let data;
+          try {
+            ({ data } = await api.post('/projects', { ...body, idempotencyKey: createKey.keyFor(body) }));
+          } catch (error) {
+            // This form's key already made a project that was deleted or changed since. The key is
+            // dropped, so the next press makes a new project, which takes a second, deliberate press.
+            if (error.code === 'IDEMPOTENCY_KEY_REUSED') {
+              createKey.done();
+              client.invalidateQueries();
+              error.message = 'An earlier try of this form already made a project, which was deleted or changed since. Check your projects, then press Create project again to make a new one.';
+            }
+            throw error;
+          }
           createKey.done(); client.invalidateQueries(); setCreated(data);
         })}>
           <FormError form={form} />

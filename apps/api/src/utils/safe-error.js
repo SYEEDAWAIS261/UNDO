@@ -6,7 +6,9 @@
  */
 const CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 const CLASS = /^[A-Za-z][A-Za-z0-9]{0,39}$/;
-const DATABASE_DOWN = new Set(['MongooseServerSelectionError', 'MongoNetworkError', 'MongoServerSelectionError', 'MongoNotConnectedError', 'MongoNetworkTimeoutError']);
+const DATABASE_DOWN = new Set(['MongooseServerSelectionError', 'MongoNetworkError', 'MongoServerSelectionError', 'MongoNotConnectedError', 'MongoNetworkTimeoutError', 'MongoWaitQueueTimeoutError']);
+/** The database could not be reached or did not answer: what was asked of it may or may not have been done. */
+export const isDatabaseDown = (error) => Boolean(error && DATABASE_DOWN.has(error.name));
 
 const WRITE_CONCERN_CODES = new Set([64]); // WriteConcernFailed: the wtimeout ran out
 const WRITE_CONCERN_NAMES = new Set(['WriteConcernFailed', 'WriteConcernTimeout']);

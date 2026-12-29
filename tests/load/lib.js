@@ -26,7 +26,9 @@ export async function assertTestInstallation(origin, fetchImpl = fetch) {
 
 /** A signed-in person's calls to the API. Throws LoadError with the API's code on failure. */
 /** Answers UNDO gives before doing any work, so the same request can be sent again safely. */
-const REFUSED_BEFORE_WORK = new Set(['SERVER_BUSY', 'DATABASE_UNAVAILABLE', 'RATE_LIMITED']);
+const REFUSED_BEFORE_WORK = new Set(['SERVER_BUSY', 'RATE_LIMITED']);
+/** DATABASE_UNAVAILABLE on a change may come after part of it was saved: only reads are sent again. */
+const sendAgain = (code, method) => REFUSED_BEFORE_WORK.has(code) || (code === 'DATABASE_UNAVAILABLE' && method === 'GET');
 
 export function userApi(origin, token, { attempts = 30, fetchImpl = fetch } = {}) {
   const base = `${origin.replace(/\/$/, '')}/api/v1`;
@@ -36,7 +38,7 @@ export function userApi(origin, token, { attempts = 30, fetchImpl = fetch } = {}
       const json = await res.json().catch(() => ({}));
       if (res.ok) return json.data;
       const code = json.error?.code || `HTTP_${res.status}`;
-      if (REFUSED_BEFORE_WORK.has(code) && attempt < attempts) {
+      if (sendAgain(code, method) && attempt < attempts) {
         await sleep(Math.min(Number(res.headers.get('retry-after')) || 1, 5) * 1000);
         continue;
       }
