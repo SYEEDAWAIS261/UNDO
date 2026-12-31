@@ -126,7 +126,11 @@ export const Plan = define('Plan', {
     bulkRecovery: { type: Boolean, default: false },
     activityExport: { type: Boolean, default: false },
     twoPersonApproval: { type: Boolean, default: false },
+    /** Protocol v2 multi_instance API keys for hosted runtimes (docs/protocol/v2/01 section 4.1, D16). */
+    multiInstanceCredentials: { type: Boolean, default: false },
   },
+  /** Incremented by plan switches onto this plan, so that they conflict with an open edit of it (entitlement.service.js). */
+  entitlementChecks: { type: Number, default: undefined },
   features: [String],
   sortOrder: { type: Number, default: 0 },
   isPublic: { type: Boolean, default: true },
@@ -140,6 +144,8 @@ export const Subscription = define('Subscription', {
   provider: { type: String, default: 'none' },
   providerRef: String,
   changedAt: Date,
+  /** Incremented by plan changes and multi-instance key decisions, so that they conflict (entitlement.service.js). */
+  entitlementChecks: { type: Number, default: undefined },
 });
 
 export const Notification = define('Notification', {

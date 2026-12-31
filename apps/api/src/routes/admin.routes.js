@@ -3,7 +3,9 @@ import mongoose from 'mongoose';
 import * as v from '../validators/common.js';
 import { reply } from '../utils/route.js';
 import { env } from '../config/env.js';
-import { hasTransactions } from '../config/database.js';
+import { hasTransactions, inTransaction } from '../config/database.js';
+import { organizationsOnPlan, touchEntitlement } from '../services/entitlement.service.js';
+import { hook } from '../utils/test-hooks.js';
 import {
   AuditLog, ContactMessage, EmailMessage, Event, Incident, Job, Organization, Plan, PlatformSetting, Project, RecoveryRequest, Subscription, UsageRecord, User, WorkerHeartbeat,
 } from '../models/index.js';
@@ -174,11 +176,25 @@ export const adminRoutes = [
     body: z.object({
       name: v.trimmed(60), description: z.string().max(300), price: z.object({ amount: z.number().min(0).nullable(), currency: z.string().length(3).toUpperCase() }),
       limits: z.object({ projects: limitValue, monthlyEvents: limitValue, retentionDays: limitValue, membersPerProject: limitValue, detectionRules: limitValue }),
-      capabilities: z.object({ bulkRecovery: z.boolean(), activityExport: z.boolean(), twoPersonApproval: z.boolean() }),
+      capabilities: z.object({ bulkRecovery: z.boolean(), activityExport: z.boolean(), twoPersonApproval: z.boolean(), multiInstanceCredentials: z.boolean().optional() }),
       features: z.array(v.trimmed(120)).max(20), isPublic: z.boolean(),
     }),
     handler: async ({ params, body }) => {
-      const plan = await Plan.findOneAndUpdate({ key: params.id }, { $set: { ...body, price: { ...body.price, interval: 'month' } } }, { returnDocument: 'after' }).lean();
+      // Capabilities are set one by one, so a client that does not send a newer flag leaves it as it is.
+      const { capabilities, ...rest } = body;
+      const flags = Object.fromEntries(Object.entries(capabilities).filter(([, on]) => on !== undefined).map(([k, on]) => [`capabilities.${k}`, on]));
+      // Turning the multi-instance flag from on to off also writes the entitlement of every
+      // organization on the plan, in the same transaction (entitlement.service.js). Any other save
+      // writes only the plan, which still conflicts with a switch onto it.
+      const plan = await inTransaction(async (session) => {
+        const before = await Plan.findOne({ key: params.id }).session(session).lean();
+        const updated = await Plan.findOneAndUpdate({ key: params.id }, { $set: { ...rest, ...flags, price: { ...body.price, interval: 'month' } } }, { returnDocument: 'after', session }).lean();
+        if (updated && before?.capabilities?.multiInstanceCredentials === true && updated.capabilities.multiInstanceCredentials !== true) {
+          await touchEntitlement(await organizationsOnPlan(params.id, session), session);
+          await hook('entitlementBeforeCommit', { planKey: params.id });
+        }
+        return updated;
+      });
       if (!plan) throw notFound('Plan');
       return serializePlan(plan);
     },

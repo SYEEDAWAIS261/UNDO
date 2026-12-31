@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { z } from 'zod';
 
 const SECURITY = {
@@ -36,8 +37,58 @@ function parameters(schema, location) {
   return Object.entries(properties).map(([name, s]) => ({ name, in: location, required: location === 'path' || (required.includes(name) && s.default === undefined), schema: s }));
 }
 
+/** The approved v2 manifest schema, with its references rewritten to point inside components. */
+function manifestComponent() {
+  const { $schema: _s, $id: _i, ...schema } = JSON.parse(readFileSync(new URL('../protocol/manifest.schema.json', import.meta.url), 'utf8'));
+  const text = JSON.stringify(schema).replaceAll('"#/$defs/', '"#/components/schemas/ConnectorManifest/$defs/');
+  return JSON.parse(text);
+}
+
+const V2_ERRORS = 'Errors use the v1 envelope. `details` carries codes and JSON pointers only, never a value from the request.';
+
+/** Protocol v2 operations: served under /api/v2 (a path-level server), signed with protocol v2. */
+function v2Paths(v2Routes) {
+  const paths = {};
+  for (const route of v2Routes) {
+    const path = route.path.replace(/:(\w+)/g, '{$1}');
+    paths[path] ??= { servers: [{ url: '/api/v2' }] };
+    paths[path][route.method] = {
+      tags: [route.tag],
+      summary: route.summary,
+      description: [route.description, 'Needs a protocol v2 signed request (`signedRequestV2`). Legacy (v1) keys are refused with 403 `CREDENTIAL_MODE_NOT_ALLOWED`.', scopeNote(route.scopes), V2_ERRORS].filter(Boolean).join('\n\n'),
+      operationId: `v2_${route.method}_${route.path.replace(/[^a-zA-Z]+/g, '_').replace(/^_|_$/g, '')}`,
+      security: [{ signedRequestV2: [] }],
+      'x-undo-scopes': describeScopes(route.scopes),
+      'x-undo-instance-form': route.instanceForm === 'register' ? 'register:<instanceKey>' : 'cin_<id>',
+      parameters: [],
+      ...(route.method === 'post' && route.path === '/connectors/register' ? {
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object', additionalProperties: false, required: ['protocol', 'instanceKey', 'manifest'],
+                properties: {
+                  protocol: { type: 'object', additionalProperties: false, required: ['supported'], properties: { supported: { type: 'array', minItems: 1, maxItems: 10, items: { type: 'string', pattern: '^\\d{1,3}\\.\\d{1,3}$' } } } },
+                  instanceKey: { type: 'string', pattern: '^[A-Za-z0-9_-]{22,64}$', description: 'Generated once by the connector and persisted. An identifier, not a secret.' },
+                  manifest: { $ref: '#/components/schemas/ConnectorManifest' },
+                },
+              },
+            },
+          },
+        },
+      } : {}),
+      responses: {
+        [route.status || 200]: { description: 'Success', content: { 'application/json': { schema: { $ref: '#/components/schemas/Success' } } } },
+        default: { description: 'Error', content: { 'application/json': { schema: { $ref: '#/components/schemas/Error' } } } },
+      },
+    };
+  }
+  return paths;
+}
+
 /** Builds the OpenAPI 3.1 document from the route declarations that the server mounts. */
-export function buildOpenApi(routes, { serverUrl = '/api/v1' } = {}) {
+export function buildOpenApi(routes, { serverUrl = '/api/v1', v2Routes = [] } = {}) {
   const paths = {};
   for (const route of routes) {
     const path = route.path.replace(/:(\w+)/g, '{$1}');
@@ -64,14 +115,16 @@ export function buildOpenApi(routes, { serverUrl = '/api/v1' } = {}) {
       description: 'Change history and recovery for connected applications. Successful responses have the form `{ success: true, data, meta? }`. Errors have the form `{ success: false, error: { code, message, details?, requestId } }`. A `503 SERVER_BUSY` answer with `Retry-After` was refused before any work was done: send the same request again after that many seconds.',
     },
     servers: [{ url: serverUrl }],
-    tags: [...new Set(routes.map((r) => r.tag))].map((name) => ({ name })),
-    paths,
+    tags: [...new Set([...routes, ...v2Routes].map((r) => r.tag))].map((name) => ({ name })),
+    paths: { ...paths, ...v2Paths(v2Routes) },
     components: {
       securitySchemes: {
         userToken: { type: 'http', scheme: 'bearer', bearerFormat: 'JWT', description: 'Access token from POST /auth/login or /auth/refresh.' },
         signedRequest: { type: 'apiKey', in: 'header', name: 'X-Undo-Key', description: 'Public key, sent together with X-Undo-Timestamp, X-Undo-Nonce and X-Undo-Signature. See the Security guide for the signature format.' },
+        signedRequestV2: { type: 'apiKey', in: 'header', name: 'X-Undo-Key', description: 'Protocol v2: a key with mode single_instance or multi_instance, sent with X-Undo-Timestamp, X-Undo-Nonce, X-Undo-Protocol (2.0), X-Undo-Instance and X-Undo-Signature (v2=…). The signed string is undo-request-v2, METHOD, path with query, timestamp, nonce, protocol, instance line and sha256 of the raw body, joined by newlines (docs/protocol/v2/07 section 2).' },
       },
       schemas: {
+        ...(v2Routes.length ? { ConnectorManifest: manifestComponent() } : {}),
         Success: { type: 'object', required: ['success', 'data'], properties: { success: { const: true }, data: {}, meta: { type: 'object', description: 'Paging information on list endpoints' } } },
         Error: {
           type: 'object', required: ['success', 'error'],

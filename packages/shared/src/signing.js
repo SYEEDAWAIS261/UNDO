@@ -17,6 +17,9 @@ const HEADERS = Object.freeze({
   nonce: 'x-undo-nonce',
   signature: 'x-undo-signature',
   delivery: 'x-undo-delivery',
+  /** Protocol v2 only, and signed: stops a header-stripping downgrade and cross-instance replay. */
+  protocol: 'x-undo-protocol',
+  instance: 'x-undo-instance',
 });
 
 const MAX_CLOCK_SKEW_SECONDS = 300;
@@ -56,7 +59,32 @@ function signWebhookResponse({ secret, deliveryId, timestamp, body }) {
 }
 const verifyWebhookResponse = ({ signature, ...rest }) => safeEqual(signature, signWebhookResponse(rest));
 
+/*
+ * Protocol v2 (docs/protocol/v2/07 section 2). The same construction with prefix v2= and two more
+ * signed lines: the protocol version and the instance line, which is `cin_<id>` or, on the
+ * registration route only, `register:<instanceKey>`. The v1 functions above are unchanged.
+ */
+function hmacV2(secret, parts) {
+  return `v2=${crypto.createHmac('sha256', secret).update(parts.join('\n')).digest('hex')}`;
+}
+
+function signRequestV2({ secret, method, path, timestamp, nonce, protocol, instance, body }) {
+  return hmacV2(secret, ['undo-request-v2', method.toUpperCase(), path, String(timestamp), nonce, protocol, instance, sha256Hex(body)]);
+}
+const verifyRequestSignatureV2 = ({ signature, ...rest }) => safeEqual(signature, signRequestV2(rest));
+
+function signWebhookV2({ secret, deliveryId, timestamp, protocol, projectId, instanceId, body }) {
+  return hmacV2(secret, ['undo-webhook-v2', deliveryId, String(timestamp), protocol, projectId, instanceId, sha256Hex(body)]);
+}
+const verifyWebhookSignatureV2 = ({ signature, ...rest }) => safeEqual(signature, signWebhookV2(rest));
+
+function signWebhookResponseV2({ secret, deliveryId, timestamp, protocol, instanceId, body }) {
+  return hmacV2(secret, ['undo-webhook-response-v2', deliveryId, String(timestamp), protocol, instanceId, sha256Hex(body)]);
+}
+const verifyWebhookResponseV2 = ({ signature, ...rest }) => safeEqual(signature, signWebhookResponseV2(rest));
+
 module.exports = {
   HEADERS, MAX_CLOCK_SKEW_SECONDS, sha256Hex, isTimestampFresh,
   signRequest, verifyRequestSignature, signWebhook, verifyWebhookSignature, signWebhookResponse, verifyWebhookResponse,
+  signRequestV2, verifyRequestSignatureV2, signWebhookV2, verifyWebhookSignatureV2, signWebhookResponseV2, verifyWebhookResponseV2,
 };

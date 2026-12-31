@@ -25,9 +25,10 @@ export async function recordEvents(project, events, bytes) {
   });
 }
 
-export async function organizationPlan(organizationId) {
-  const subscription = await Subscription.findOne({ organization: organizationId }).lean();
-  return getPlan(subscription?.planKey || 'free');
+/** `session` reads the plan inside a transaction's snapshot (optional). */
+export async function organizationPlan(organizationId, session = null) {
+  const subscription = await Subscription.findOne({ organization: organizationId }).session(session).lean();
+  return getPlan(subscription?.planKey || 'free', session);
 }
 
 export async function monthlyEvents(organizationId) {
@@ -58,8 +59,8 @@ export async function assertPlanLimit(organizationId, key, current, label) {
   }
 }
 
-export async function assertPlanFeature(organizationId, key, label) {
-  const plan = await organizationPlan(organizationId);
+export async function assertPlanFeature(organizationId, key, label, { session = null } = {}) {
+  const plan = await organizationPlan(organizationId, session);
   if (!plan.capabilities?.[key]) {
     throw new AppError(402, 'PLAN_FEATURE_REQUIRED', `${label} is not part of the ${plan.name} plan`, { feature: key });
   }

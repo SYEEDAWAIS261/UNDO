@@ -1,5 +1,5 @@
 import {
-  ApiCredential, AuditLog, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
+  ApiCredential, AuditLog, ConnectorInstance, DetectionRule, Event, Incident, Integration, Organization, Project, ProjectMember, RecoveryRequest, ResourceState, WebhookEndpoint,
 } from '../models/index.js';
 import { inTransaction } from '../config/database.js';
 import { enqueue } from '../jobs/queue.js';
@@ -14,6 +14,10 @@ import { assertPlanFeature, assertPlanLimit, organizationPlan } from './usage.se
 import shared from '@undo/shared';
 import { effectiveScopes, isLegacyCredential } from './scope.service.js';
 import { requireFreshStepUp } from './two-factor.service.js';
+import { effectivePolicy } from './grant.service.js';
+import { touchConnectorPolicy } from './connector.service.js';
+import { touchOrganizationEntitlement } from './entitlement.service.js';
+import { hook } from '../utils/test-hooks.js';
 
 const PURGE_AFTER_DAYS = 30;
 
@@ -256,7 +260,21 @@ export const serializeCredential = (c) => ({
   createdAt: c.createdAt, revokedAt: c.revokedAt || null, rotatedFrom: c.rotatedFrom || null,
   scopes: effectiveScopes(c), legacy: isLegacyCredential(c),
   lastDenied: c.lastDenied?.at ? { scope: c.lastDenied.scope, route: c.lastDenied.route, at: c.lastDenied.at } : null,
+  // Protocol v2. "legacy" is a v1 key: v1 routes only. Instances are listed by their public id.
+  mode: c.mode || 'legacy',
+  ...(c.mode ? {
+    state: c.status === 'revoked' ? 'revoked' : c.state,
+    instances: (c.instances || []).map(instancePublicId),
+    bindTo: c.bindTo ? instancePublicId(c.bindTo) : null,
+    rekey: Boolean(c.rekey),
+    replaced: Boolean(c.replacedAt),
+    ...(c.mode === 'multi_instance' ? { instanceLimit: c.instanceLimit, connectorIds: [...(c.connectorIds || [])] } : {}),
+  } : {}),
 });
+
+const instancePublicId = (value) => value?.publicId ?? null;
+/** Loads the public ids that serializeCredential shows. Works on a document or a query. */
+export const withInstanceIds = (target) => target.populate([{ path: 'instances', select: 'publicId' }, { path: 'bindTo', select: 'publicId' }]);
 
 /**
  * The secret is part of this return value only. It cannot be read back later.
@@ -264,16 +282,49 @@ export const serializeCredential = (c) => ({
  */
 const newSecret = () => `undo_sk_${randomId(40)}`;
 
-export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom, scopes, session = null }) {
-  if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !shared.SCOPES.includes(s))) throw new TypeError('createCredential needs a list of known scopes');
+export async function createCredential(project, { name, expiresAt, createdBy, rotatedFrom, scopes, session = null, v2 = null }) {
+  // A legacy key holds v1 scopes only. Only a key with a mode may hold connector:register or snapshots:write.
+  const allowed = v2 ? shared.V2_SCOPES : shared.SCOPES;
+  if (!Array.isArray(scopes) || !scopes.length || scopes.some((s) => !allowed.includes(s))) throw new TypeError('createCredential needs a list of known scopes');
   const secretKey = newSecret();
   const credential = new ApiCredential({
     project: project._id, name, expiresAt, createdBy, rotatedFrom, publicKey: `undo_pk_${randomId(24)}`, secretLast4: secretKey.slice(-4),
-    scopes: shared.SCOPES.filter((s) => scopes.includes(s)),
+    scopes: allowed.filter((s) => scopes.includes(s)),
+    ...(v2 ? {
+      mode: v2.mode, state: v2.state, instances: v2.instances, bindTo: v2.bindTo, rekey: v2.rekey || undefined,
+      instanceLimit: v2.instanceLimit, connectorIds: v2.connectorIds,
+    } : {}),
   });
   credential.secretEncrypted = encryptSecret(secretKey, credential.publicId);
   await credential.save({ session });
+  if (v2) await withInstanceIds(credential);
   return { ...serializeCredential(credential), secretKey, projectId: project.publicId };
+}
+
+/**
+ * The v2 part of a new key (docs/protocol/v2/01 section 4). single_instance starts pending, or bound
+ * to `bindTo`; with `rekey` it stays pending so its first registration may present a new
+ * instanceKey for that instance. multi_instance needs the project policy, the plan flag and a
+ * step-up (D16); rekey needs a step-up (D26).
+ */
+async function v2CredentialFields(project, input, auth) {
+  if (input.mode === 'multi_instance') {
+    if (input.bindTo || input.rekey) throw badRequest('VALIDATION_ERROR', 'A multi-instance key cannot be bound to one instance', [{ path: ['bindTo'], message: 'Only for single_instance keys' }]);
+    if (!effectivePolicy(project).credentials.allowMultiInstance) {
+      throw forbidden('This project does not allow multi-instance keys. An owner can turn them on in the connector policy', 'POLICY_VIOLATION');
+    }
+    await assertPlanFeature(project.organization, 'multiInstanceCredentials', 'Multi-instance connector keys');
+    await requireFreshStepUp(auth);
+    return { mode: 'multi_instance', state: 'active', instances: [], instanceLimit: input.instanceLimit, connectorIds: [...new Set(input.connectorIds)] };
+  }
+  if (!input.bindTo) {
+    if (input.rekey) throw badRequest('VALIDATION_ERROR', 'A rekey needs the instance to bind to', [{ path: ['rekey'], message: 'Needs bindTo' }]);
+    return { mode: 'single_instance', state: 'pending', instances: [] };
+  }
+  if (!(await ConnectorInstance.exists({ publicId: input.bindTo, project: project._id, status: 'active' }))) throw notFound('Connector instance');
+  if (input.rekey) await requireFreshStepUp(auth);
+  // Resolved again inside the transaction that creates the key (addV2Credential).
+  return { mode: 'single_instance', state: input.rekey ? 'pending' : 'bound', bindToPublicId: input.bindTo, rekey: input.rekey || undefined };
 }
 
 const MAX_ACTIVE_KEYS = 10;
@@ -282,11 +333,68 @@ export async function addCredential(project, input, { auth, req }) {
   if (await ApiCredential.countDocuments({ project: project._id, status: 'active' }) >= MAX_ACTIVE_KEYS) {
     throw conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
   }
+  if (input.mode && input.mode !== 'legacy') return addV2Credential(project, input, { auth, req });
   // Without a choice, a new key gets the smallest useful set: recording changes and applying restores.
   const scopes = input.scopes || shared.SCOPE_PRESETS.connector;
   await assertKeyMayApprove(project, scopes, auth);
   const created = await createCredential(project, { ...input, scopes, createdBy: auth.user._id });
   await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req, details: { scopes: created.scopes } });
+  return created;
+}
+
+/**
+ * The multi_instance conditions (D16), checked again inside the transaction that creates or rotates
+ * such a key, on the project and plan as that transaction reads them.
+ */
+async function assertMultiInstanceAllowed(project, session) {
+  // Written first, so a policy change or a plan change racing this decision conflicts with it.
+  await touchConnectorPolicy(project._id, session);
+  await touchOrganizationEntitlement(project.organization, session);
+  const fresh = await Project.findById(project._id).session(session);
+  if (!fresh || !effectivePolicy(fresh).credentials.allowMultiInstance) {
+    throw forbidden('This project does not allow multi-instance keys. An owner can turn them on in the connector policy', 'POLICY_VIOLATION');
+  }
+  await assertPlanFeature(project.organization, 'multiInstanceCredentials', 'Multi-instance connector keys', { session });
+}
+
+/** The audit entry of a v2 key change, written in the transaction that makes the change. */
+async function auditCredentialIn(session, project, action, target, { auth, req, details }) {
+  await AuditLog.create([auditEntry({ category: 'security', action, auth, project: project._id, target, details, req })], { session });
+  await hook('credentialAfterAudit', { action, target });
+}
+
+/** Owners hear about a key change once it is committed. */
+async function notifyCredentialChange(project, title, auth) {
+  await notify({
+    users: await projectOwnerIds(project), project, type: 'credential.changed', title: `${title} in ${project.name}`,
+    body: `Changed by ${auth.user.name}.`, link: `/app/projects/${project.publicId}/credentials`,
+  });
+}
+
+async function addV2Credential(project, input, { auth, req }) {
+  const scopes = input.scopes || shared.V2_SCOPE_PRESETS.connector;
+  await assertKeyMayApprove(project, scopes, auth);
+  const fields = await v2CredentialFields(project, input, auth);
+  const created = await inTransaction(async (session) => {
+    const { bindToPublicId, ...v2 } = fields;
+    if (bindToPublicId) {
+      // A write on the instance, so a revocation racing this creation conflicts with it: the key is
+      // either made before the revocation (which then removes the instance from it) or refused.
+      const instance = await ConnectorInstance.findOneAndUpdate(
+        { publicId: bindToPublicId, project: project._id, status: 'active' }, { $set: { keyBoundAt: new Date() } }, { session, returnDocument: 'after' },
+      );
+      if (!instance) throw notFound('Connector instance');
+      v2.bindTo = instance._id;
+      v2.instances = v2.state === 'bound' ? [instance._id] : [];
+    }
+    if (v2.mode === 'multi_instance') await assertMultiInstanceAllowed(project, session);
+    const made = await createCredential(project, { name: input.name, expiresAt: input.expiresAt, scopes, createdBy: auth.user._id, session, v2 });
+    await auditCredentialIn(session, project, 'credential.created', made.id, {
+      auth, req, details: { scopes: made.scopes, mode: made.mode, ...(made.bindTo ? { bindTo: made.bindTo } : {}), ...(made.rekey ? { rekey: true } : {}) },
+    });
+    return made;
+  });
+  await notifyCredentialChange(project, `New API key "${created.name}"`, auth);
   return created;
 }
 
@@ -298,6 +406,7 @@ export async function rotateCredential(project, { credentialId, graceMinutes, sc
   const old = await ApiCredential.findOne({ publicId: credentialId, project: project._id });
   if (!old) throw notFound('API key');
   if (old.status !== 'active') throw conflict('CREDENTIAL_REVOKED', 'This key is already revoked');
+  if (old.mode) return rotateV2Credential(project, old, { graceMinutes, scopes }, { auth, req });
   // A replacement keeps the old key's scopes or fewer, never more. A key from before scopes holds all
   // of them, so its replacement can keep all of them, now as an explicit list.
   const held = effectiveScopes(old);
@@ -319,12 +428,77 @@ export async function rotateCredential(project, { credentialId, graceMinutes, sc
   return { credential: created, previous: serializeCredential(old) };
 }
 
+/**
+ * A v2 replacement copies mode, state, instance set and bindTo (01 section 4.2). The old key is
+ * marked replaced first, in the same transaction: from then on a registration with it can re-register
+ * its instances but never bind a new one, so the copy is complete and the pair never holds more
+ * than the mode allows. An unused rekey moves to the replacement; it is never usable twice.
+ */
+async function rotateV2Credential(project, old, { graceMinutes, scopes }, { auth, req }) {
+  const held = effectiveScopes(old);
+  const added = (scopes || held).filter((s) => !held.includes(s));
+  if (added.length) {
+    throw unprocessable('SCOPE_WIDENING', `A replacement key can keep or drop permissions, never add them. The old key does not have: ${added.join(', ')}. Create a new key instead`, { added });
+  }
+  await assertKeyMayApprove(project, scopes || held, auth);
+  // A replacement is a new secret for the same power: it needs what creating that key needs (D16, D26).
+  if (old.mode === 'multi_instance' || old.rekey) await requireFreshStepUp(auth);
+  const now = new Date();
+  const created = await inTransaction(async (session) => {
+    if (old.mode === 'multi_instance') await assertMultiInstanceAllowed(project, session);
+    const before = await ApiCredential.findOneAndUpdate(
+      { _id: old._id, status: 'active', replacedAt: { $exists: false } },
+      { $set: { replacedAt: now }, $unset: { rekey: '' } },
+      { returnDocument: 'before', session },
+    );
+    if (!before) throw conflict('CREDENTIAL_REPLACED', 'This key was already replaced or revoked. Rotate its replacement instead');
+    const v2 = {
+      mode: before.mode, state: before.state, instances: [...(before.instances || [])], bindTo: before.bindTo, rekey: before.rekey,
+      instanceLimit: before.instanceLimit, connectorIds: before.connectorIds ? [...before.connectorIds] : undefined,
+    };
+    const replacement = await createCredential(project, { name: before.name, createdBy: auth.user._id, rotatedFrom: before.publicId, scopes: scopes || held, session, v2 });
+    const end = graceMinutes > 0 ? new Date(now.getTime() + graceMinutes * 60_000) : null;
+    const update = end
+      ? { $set: { expiresAt: before.expiresAt && before.expiresAt < end ? before.expiresAt : end } }
+      : { $set: { status: 'revoked', revokedAt: now } };
+    await ApiCredential.updateOne({ _id: old._id }, update, { session });
+    // A rekey that was not yet used moves to the replacement: its step-up was checked above, because
+    // the flag can only be cleared after the key was read, never set.
+    await auditCredentialIn(session, project, 'credential.rotated', before.publicId, {
+      auth, req, details: { scopes: replacement.scopes, previousScopes: held, replacement: replacement.id, mode: replacement.mode, ...(before.rekey ? { rekey: true } : {}) },
+    });
+    return replacement;
+  });
+  const previous = await withInstanceIds(ApiCredential.findById(old._id));
+  await notifyCredentialChange(project, `API key "${old.name}" was rotated`, auth);
+  return { credential: created, previous: serializeCredential(previous) };
+}
+
 export async function revokeCredential(project, credentialId, { auth, req }) {
+  if (await ApiCredential.exists({ publicId: credentialId, project: project._id, mode: { $exists: true } })) return revokeV2Credential(project, credentialId, { auth, req });
   const credential = await ApiCredential.findOneAndUpdate(
     { publicId: credentialId, project: project._id, status: 'active' }, { status: 'revoked', revokedAt: new Date() }, { returnDocument: 'after' },
   );
   if (!credential) throw notFound('Active API key');
   await credentialChanged(project, 'credential.revoked', `API key "${credential.name}" was revoked`, credential.publicId, { auth, req });
+  return serializeCredential(credential);
+}
+
+/**
+ * A v2 key's revocation and its audit entry commit together. Its instances stay: they show
+ * "no credential" until another key is bound (01 section 4.2).
+ */
+async function revokeV2Credential(project, credentialId, { auth, req }) {
+  const credential = await inTransaction(async (session) => {
+    const revoked = await ApiCredential.findOneAndUpdate(
+      { publicId: credentialId, project: project._id, status: 'active' }, { status: 'revoked', revokedAt: new Date() }, { returnDocument: 'after', session },
+    );
+    if (!revoked) throw notFound('Active API key');
+    await auditCredentialIn(session, project, 'credential.revoked', revoked.publicId, { auth, req });
+    return revoked;
+  });
+  await notifyCredentialChange(project, `API key "${credential.name}" was revoked`, auth);
+  await withInstanceIds(credential);
   return serializeCredential(credential);
 }
 

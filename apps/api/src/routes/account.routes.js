@@ -12,6 +12,9 @@ import { getPlan, listPlans, serializePlan } from '../services/plan.service.js';
 import { organizationUsage } from '../services/usage.service.js';
 import { AppError, badRequest, notFound } from '../utils/errors.js';
 import { requireOrganization } from './project.routes.js';
+import { inTransaction } from '../config/database.js';
+import { touchEntitlement, touchPlan } from '../services/entitlement.service.js';
+import { hook } from '../utils/test-hooks.js';
 
 const { z } = v;
 
@@ -75,7 +78,13 @@ export const accountRoutes = [
       if (plan.key !== body.planKey) throw notFound('Plan');
       const { projects } = await organizationUsage(organization);
       if (plan.limits.projects !== null && projects > plan.limits.projects) throw badRequest('TOO_MANY_PROJECTS', `The ${plan.name} plan allows ${plan.limits.projects}, and you have ${projects} projects. Delete some first`);
-      await Subscription.updateOne({ organization: organization._id }, { planKey: plan.key, provider: 'none', changedAt: new Date() }, { upsert: true });
+      // The switch and its entitlement writes commit together (entitlement.service.js).
+      await inTransaction(async (session) => {
+        await Subscription.updateOne({ organization: organization._id }, { planKey: plan.key, provider: 'none', changedAt: new Date() }, { upsert: true, session });
+        await touchPlan(plan.key, session);
+        await touchEntitlement([organization._id], session);
+        await hook('entitlementBeforeCommit', { organizationId: organization._id, planKey: plan.key });
+      });
       await audit({ action: 'billing.plan_changed', auth, organization: organization._id, target: plan.key, req });
       return { planKey: plan.key, charged: false };
     },

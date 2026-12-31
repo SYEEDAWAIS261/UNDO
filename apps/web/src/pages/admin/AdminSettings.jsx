@@ -13,7 +13,7 @@ import { PlanGrid } from '../../components/Plans.jsx';
 const limit = z.string().regex(/^\d*$/, 'Enter a whole number, or leave it empty for unlimited');
 const planSchema = z.object({
   name: z.string().trim().min(1, 'Enter a name').max(60), description: z.string().max(300), amount: z.string().regex(/^\d*(\.\d{1,2})?$/, 'Enter a price, or leave it empty for "Custom"'), currency: z.string().trim().length(3, 'Three letters, for example USD'),
-  projects: limit, monthlyEvents: limit, retentionDays: limit, membersPerProject: limit, detectionRules: limit, features: z.string(), bulkRecovery: z.boolean(), activityExport: z.boolean(), twoPersonApproval: z.boolean(), isPublic: z.boolean(),
+  projects: limit, monthlyEvents: limit, retentionDays: limit, membersPerProject: limit, detectionRules: limit, features: z.string(), bulkRecovery: z.boolean(), activityExport: z.boolean(), twoPersonApproval: z.boolean(), multiInstanceCredentials: z.boolean(), isPublic: z.boolean(),
 });
 const LIMITS = [['projects', 'Projects'], ['monthlyEvents', 'Events per month'], ['retentionDays', 'History (days)'], ['membersPerProject', 'Members per project'], ['detectionRules', 'Detection rules']];
 const text = (n) => (n === null || n === undefined ? '' : String(n));
@@ -36,13 +36,13 @@ function PlanForm({ plan, onClose }) {
   const toast = useToast();
   const form = useZodForm(planSchema, {
     name: plan.name, description: plan.description || '', amount: text(plan.price?.amount), currency: plan.price?.currency || 'USD', ...Object.fromEntries(LIMITS.map(([k]) => [k, text(plan.limits[k])])),
-    features: plan.features.join('\n'), bulkRecovery: false, activityExport: false, twoPersonApproval: false, ...plan.capabilities, isPublic: plan.isPublic,
+    features: plan.features.join('\n'), bulkRecovery: false, activityExport: false, twoPersonApproval: false, multiInstanceCredentials: false, ...plan.capabilities, isPublic: plan.isPublic,
   });
   const save = form.submit(async (v) => {
     const number = (s) => (s === '' ? null : Number(s));
     await api.put(`/admin/plans/${plan.key}`, {
       name: v.name, description: v.description, price: { amount: number(v.amount), currency: v.currency }, limits: Object.fromEntries(LIMITS.map(([k]) => [k, number(v[k])])),
-      capabilities: { bulkRecovery: v.bulkRecovery, activityExport: v.activityExport, twoPersonApproval: v.twoPersonApproval }, features: v.features.split('\n').map((s) => s.trim()).filter(Boolean), isPublic: v.isPublic,
+      capabilities: { bulkRecovery: v.bulkRecovery, activityExport: v.activityExport, twoPersonApproval: v.twoPersonApproval, multiInstanceCredentials: v.multiInstanceCredentials }, features: v.features.split('\n').map((s) => s.trim()).filter(Boolean), isPublic: v.isPublic,
     });
     client.invalidateQueries();
     toast.success('The plan was saved');
@@ -55,7 +55,7 @@ function PlanForm({ plan, onClose }) {
         <div className="form-grid"><Field form={form} name="name" label="Name" /><Field form={form} name="amount" label="Price per month" inputMode="decimal" hint="Empty means custom." /><Field form={form} name="currency" label="Currency" /></div>
         <Field form={form} name="description" label="Description" />
         <div className="form-grid">{LIMITS.map(([k, l]) => <Field key={k} form={form} name={k} label={l} inputMode="numeric" placeholder="Unlimited" />)}</div>
-        <div><div className="form-label">Included features</div><Check form={form} name="bulkRecovery" label="Bulk recovery from incidents" /><Check form={form} name="activityExport" label="Activity export" /><Check form={form} name="twoPersonApproval" label="Two-person approval" /></div>
+        <div><div className="form-label">Included features</div><Check form={form} name="bulkRecovery" label="Bulk recovery from incidents" /><Check form={form} name="activityExport" label="Activity export" /><Check form={form} name="twoPersonApproval" label="Two-person approval" /><Check form={form} name="multiInstanceCredentials" label="Multi-instance connector keys" /></div>
         <Field form={form} name="features" label="Feature list on the pricing page" as="textarea" rows={4} hint="One per line. Only list what the plan really includes." />
         <Check form={form} name="isPublic" label="Show this plan to customers" />
       </Modal.Body>

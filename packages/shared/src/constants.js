@@ -33,10 +33,40 @@ const SCOPE_INFO = Object.freeze({
   'incidents:write': { label: 'Report incidents', description: 'Open incidents from its own monitoring.' },
 });
 
+/**
+ * The v1 scopes, by name. A key stored without a list (created before scopes existed) holds exactly
+ * these, never a scope added later: new scopes must not reach old keys by default.
+ */
+const V1_SCOPES = SCOPES;
+
+/**
+ * Protocol v2 scopes. Only a v2 key (mode single_instance or multi_instance) can hold them; a legacy
+ * key never can (docs/protocol/v2/01 section 4.1).
+ */
+const V2_ONLY_SCOPES = Object.freeze(['connector:register', 'snapshots:write']);
+/** Every scope a v2 key may hold: the v1 scopes keep their meaning there. */
+const V2_SCOPES = Object.freeze([...SCOPES, ...V2_ONLY_SCOPES]);
+
+const V2_SCOPE_INFO = Object.freeze({
+  'connector:register': { label: 'Register connector', description: 'Register and re-register a connector instance and its capabilities (protocol v2).' },
+  'snapshots:write': { label: 'Send snapshots', description: 'Send snapshots and stream reconciliation (protocol v2).' },
+});
+
+/** Credential modes. A key stored without a mode is legacy. */
+const CREDENTIAL_MODES = Object.freeze(['legacy', 'single_instance', 'multi_instance']);
+
 /** Named sets offered when a key is created. */
 const SCOPE_PRESETS = Object.freeze({
   connector: Object.freeze(['events:write', 'restores:handle']),
   developer: Object.freeze(['events:write', 'restores:handle', 'history:read', 'restores:request', 'incidents:write']),
 });
 
-module.exports = { OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT, SCOPES, SCOPE_INFO, SCOPE_PRESETS };
+/** The set offered to a new v2 key. */
+const V2_SCOPE_PRESETS = Object.freeze({
+  connector: Object.freeze(['events:write', 'restores:handle', 'connector:register', 'snapshots:write']),
+});
+
+module.exports = {
+  OPERATIONS, EVENT_STATUS, RECOVERY_STATUS, ACTIVE_RECOVERY_STATUSES, RESTORE_RESULT, SCOPES, SCOPE_INFO, SCOPE_PRESETS,
+  V1_SCOPES, V2_ONLY_SCOPES, V2_SCOPES, V2_SCOPE_INFO, V2_SCOPE_PRESETS, CREDENTIAL_MODES,
+};

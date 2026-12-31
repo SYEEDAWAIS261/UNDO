@@ -1,0 +1,1510 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:manifest",
+  "title": "UNDO connector manifest (protocol 2.0, proposed)",
+  "description": "What a connector instance declares at registration. The server grants the lower of what is declared and what the project's policy allows, and never grants more. See 01-identity-registration-credentials.md and 04-restore-levels-instructions-verification.md. $defs/grant describes what the server grants back for each resource, with the assurance of every level, fence, version kind and read guarantee.",
+  "type": "object",
+  "required": [
+    "manifestVersion",
+    "connector",
+    "resources"
+  ],
+  "additionalProperties": false,
+  "patternProperties": {
+    "^x-[a-z0-9-]+$": {
+      "description": "Extension data. Stored, included in the manifest digest, never interpreted."
+    }
+  },
+  "properties": {
+    "manifestVersion": {
+      "const": 1
+    },
+    "connector": {
+      "type": "object",
+      "required": [
+        "id",
+        "version",
+        "runtime"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z0-9]+(\\.[a-z0-9-]+){1,6}$",
+          "maxLength": 200,
+          "description": "Publisher-chosen reverse-DNS name. Stored; the server never branches on it."
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$",
+          "maxLength": 64
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "runtime": {
+          "type": "object",
+          "required": [
+            "language",
+            "name",
+            "version"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "language": {
+              "type": "string",
+              "pattern": "^[a-z0-9+#-]{1,30}$"
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 100
+            },
+            "version": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64
+            }
+          }
+        }
+      }
+    },
+    "stream": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "allocation": {
+          "enum": [
+            "per_event",
+            "unspecified"
+          ],
+          "default": "unspecified",
+          "description": "per_event: every stream sequence number is given to exactly one recorded event, so a range can be reported as containing no events. Accepted for voiding ranges only once conformance-tested (decision register D8)."
+        }
+      }
+    },
+    "resources": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/resource"
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "maxBatch": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        }
+      }
+    }
+  },
+  "$defs": {
+    "skipPath": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\[\\])?(?:\\.|$))(?![0-9]+(?:\\[\\])?(?:\\.|$))[^.\\[\\]$][^.\\[\\]]*(?:\\[\\])?(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\[\\])?(?:\\.|$))(?![0-9]+(?:\\[\\])?(?:\\.|$))[^.\\[\\]$][^.\\[\\]]*(?:\\[\\])?)*$",
+      "description": "Stored-path grammar of v1 (key or key[] segments separated by dots) with the v2 restriction that no segment is all digits."
+    },
+    "readGuarantee": {
+      "type": "object",
+      "required": [
+        "consistency"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "consistency": {
+          "enum": [
+            "linearizable",
+            "bounded",
+            "eventual"
+          ]
+        },
+        "maxStalenessSeconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 3600,
+          "description": "Required for bounded. Values above 3600 must be declared as eventual."
+        }
+      },
+      "if": {
+        "properties": {
+          "consistency": {
+            "const": "bounded"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "maxStalenessSeconds"
+        ]
+      }
+    },
+    "platformIdempotency": {
+      "type": "object",
+      "description": "Every item must restate the platform's own documented contract (rule R7). A platform that does not document one of them, in particular an absolute not-after that it enforces itself, cannot use this fence.",
+      "required": [
+        "keyScope",
+        "keyMaxLength",
+        "mismatchBehavior",
+        "retentionSeconds",
+        "notAfter",
+        "concurrentRequests",
+        "keyStatusLookup"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "keyScope": {
+          "enum": [
+            "account",
+            "account_endpoint",
+            "store",
+            "store_endpoint",
+            "tenant",
+            "tenant_endpoint"
+          ]
+        },
+        "keyMaxLength": {
+          "type": "integer",
+          "minimum": 98,
+          "maximum": 1024,
+          "description": "The key is undo-<projectPublicId>-<instructionId>, at most 98 characters; a platform whose limit is shorter cannot use this fence."
+        },
+        "mismatchBehavior": {
+          "enum": [
+            "reject",
+            "replay_original"
+          ],
+          "description": "What the platform does when a key is presented again with a different payload. A platform that would execute it does not qualify."
+        },
+        "retentionSeconds": {
+          "type": "integer",
+          "minimum": 3600,
+          "description": "Documented minimum time a used key stays known, counted from the first request that reached the platform."
+        },
+        "keyStatusLookup": {
+          "type": "object",
+          "required": [
+            "available"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "available": {
+              "type": "boolean"
+            },
+            "consistency": {
+              "enum": [
+                "linearizable",
+                "eventual"
+              ],
+              "description": "Only a linearizable key-status lookup can report a key as not found for not_applied."
+            }
+          },
+          "if": {
+            "properties": {
+              "available": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "consistency"
+            ]
+          }
+        },
+        "notAfter": {
+          "type": "object",
+          "required": [
+            "enforced",
+            "clockSkewSeconds",
+            "maxProcessingSeconds"
+          ],
+          "additionalProperties": false,
+          "description": "The platform itself refuses any request presented after an absolute not-after carried in that request, outside the byte-identical part. The connector sets it no later than the write lease's expiresAt. A request age limit does not qualify (rule R7).",
+          "properties": {
+            "enforced": {
+              "const": true
+            },
+            "clockSkewSeconds": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 300
+            },
+            "maxProcessingSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Documented maximum time after which an accepted request has completed or failed."
+            }
+          }
+        },
+        "concurrentRequests": {
+          "enum": [
+            "reject_while_in_flight",
+            "return_original_after_completion"
+          ],
+          "description": "What the platform does with a second request for a key whose first request is still being processed. It never runs both."
+        }
+      }
+    },
+    "resource": {
+      "type": "object",
+      "required": [
+        "name",
+        "operations",
+        "capture",
+        "ordering",
+        "versionKind",
+        "reads",
+        "restore"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "labelField": {
+          "type": "string",
+          "maxLength": 512
+        },
+        "operations": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "CREATE",
+              "UPDATE",
+              "DELETE",
+              "BULK_UPDATE",
+              "BULK_DELETE"
+            ]
+          }
+        },
+        "capture": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "full",
+              "after_only",
+              "id_only"
+            ]
+          }
+        },
+        "ordering": {
+          "type": "object",
+          "required": [
+            "stream",
+            "record"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "stream": {
+              "enum": [
+                "sequence",
+                "none"
+              ]
+            },
+            "record": {
+              "enum": [
+                "counter",
+                "monotonic",
+                "timestamp",
+                "none"
+              ]
+            }
+          }
+        },
+        "versionKind": {
+          "enum": [
+            "store_counter",
+            "commit_position",
+            "etag",
+            "app_counter",
+            "timestamp",
+            "none"
+          ],
+          "description": "Only store_counter and commit_position can support ordering evidence or version_cas, and only once conformance-tested. app_counter, timestamp and none are never evidence."
+        },
+        "reads": {
+          "type": "object",
+          "required": [
+            "byId"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "byId": {
+              "$ref": "#/$defs/readGuarantee"
+            },
+            "byRecreateKey": {
+              "$ref": "#/$defs/readGuarantee"
+            },
+            "marker": {
+              "$ref": "#/$defs/readGuarantee"
+            }
+          }
+        },
+        "read": {
+          "type": "boolean",
+          "default": false,
+          "description": "The connector can answer read and verify instructions."
+        },
+        "snapshots": {
+          "type": "object",
+          "required": [
+            "supported"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "supported": {
+              "type": "boolean"
+            },
+            "consistency": {
+              "type": "array",
+              "uniqueItems": true,
+              "items": {
+                "enum": [
+                  "point_in_time",
+                  "enumeration"
+                ]
+              }
+            },
+            "pageSize": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          }
+        },
+        "restore": {
+          "type": "object",
+          "required": [
+            "fields",
+            "recreate",
+            "conditionalWrite",
+            "retryFence"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "enum": [
+                "unsupported",
+                "checked_write",
+                "atomic_cas"
+              ],
+              "description": "Conflict detection at write time. A level never implies a retry fence (rule R1); the version_cas fence is granted only together with atomic_cas (rule R4). legacy_unverified is assigned by the server to v1 connections only and cannot be declared."
+            },
+            "recreate": {
+              "enum": [
+                "unsupported",
+                "recreate_supported"
+              ]
+            },
+            "conditionalWrite": {
+              "enum": [
+                "none",
+                "value_cas",
+                "version_cas"
+              ],
+              "description": "value_cas is a conditional-write capability only and never a fence (rule R3)."
+            },
+            "retryFence": {
+              "type": "object",
+              "required": [
+                "fields",
+                "recreate"
+              ],
+              "additionalProperties": false,
+              "description": "The only thing that can make an automatic or one-click retry safe (rules R2, R8).",
+              "properties": {
+                "fields": {
+                  "enum": [
+                    "none",
+                    "version_cas",
+                    "instruction_marker",
+                    "platform_idempotency"
+                  ]
+                },
+                "recreate": {
+                  "enum": [
+                    "none",
+                    "instruction_marker",
+                    "platform_idempotency"
+                  ],
+                  "description": "version_cas cannot fence a recreate: there is no record to compare."
+                }
+              }
+            },
+            "recreateIdentity": {
+              "enum": [
+                "none",
+                "original_id",
+                "recreate_key"
+              ],
+              "default": "none",
+              "description": "Evidence for verification only, never a fence (rule R6)."
+            },
+            "uniqueEnforced": {
+              "type": "boolean",
+              "description": "original_id: the platform refuses to insert an id that already exists among live records."
+            },
+            "keyAtomic": {
+              "type": "boolean",
+              "description": "recreate_key: the key is stored in the same insert or transaction as the record."
+            },
+            "markerStore": {
+              "enum": [
+                "same_transaction_table",
+                "platform_permanent_unique"
+              ],
+              "description": "Required with instruction_marker (rule R5). platform_permanent_unique: a platform entity keyed by instructionId, created atomically with the data write and unique among deleted entities permanently; accepted only once conformance-tested (D20)."
+            },
+            "platformIdempotency": {
+              "$ref": "#/$defs/platformIdempotency"
+            },
+            "verifyAfterSeconds": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 3600,
+              "description": "Scheduling hint for the first verify read only. Time never establishes not_applied."
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "version_cas"
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                },
+                "required": [
+                  "retryFence"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "conditionalWrite": {
+                    "const": "version_cas"
+                  },
+                  "fields": {
+                    "const": "atomic_cas"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "fields": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "fields"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "recreate": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "recreate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "required": [
+                  "markerStore"
+                ]
+              }
+            },
+            {
+              "if": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "fields": {
+                            "const": "platform_idempotency"
+                          }
+                        },
+                        "required": [
+                          "fields"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "recreate": {
+                            "const": "platform_idempotency"
+                          }
+                        },
+                        "required": [
+                          "recreate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  }
+                ]
+              },
+              "then": {
+                "required": [
+                  "platformIdempotency"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "recreateIdentity": {
+                    "const": "original_id"
+                  }
+                },
+                "required": [
+                  "recreateIdentity"
+                ]
+              },
+              "then": {
+                "required": [
+                  "uniqueEnforced"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "recreateIdentity": {
+                    "const": "recreate_key"
+                  }
+                },
+                "required": [
+                  "recreateIdentity"
+                ]
+              },
+              "then": {
+                "required": [
+                  "keyAtomic"
+                ]
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "fields": {
+                    "const": "atomic_cas"
+                  }
+                },
+                "required": [
+                  "fields"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "conditionalWrite": {
+                    "enum": [
+                      "value_cas",
+                      "version_cas"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "fields": {
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "fields"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "recreate": {
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "recreate"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "recreate": {
+                        "const": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "fields": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "calculated": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "$ref": "#/$defs/skipPath"
+              }
+            },
+            "excluded": {
+              "type": "array",
+              "maxItems": 500,
+              "items": {
+                "$ref": "#/$defs/skipPath"
+              },
+              "description": "Added to the project's exclusions. A manifest can never remove an exclusion."
+            },
+            "types": {
+              "type": "object",
+              "maxProperties": 500,
+              "propertyNames": {
+                "maxLength": 512
+              },
+              "additionalProperties": {
+                "type": "object",
+                "required": [
+                  "type",
+                  "scale"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "type": {
+                    "const": "decimal"
+                  },
+                  "scale": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 18
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "version_cas"
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                },
+                "required": [
+                  "retryFence"
+                ]
+              }
+            },
+            "required": [
+              "restore"
+            ]
+          },
+          "then": {
+            "properties": {
+              "versionKind": {
+                "enum": [
+                  "store_counter",
+                  "commit_position"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "properties": {
+                  "conditionalWrite": {
+                    "const": "version_cas"
+                  }
+                },
+                "required": [
+                  "conditionalWrite"
+                ]
+              }
+            },
+            "required": [
+              "restore"
+            ]
+          },
+          "then": {
+            "properties": {
+              "versionKind": {
+                "enum": [
+                  "store_counter",
+                  "commit_position"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "properties": {
+                  "recreateIdentity": {
+                    "const": "recreate_key"
+                  }
+                },
+                "required": [
+                  "recreateIdentity"
+                ]
+              }
+            },
+            "required": [
+              "restore"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reads": {
+                "required": [
+                  "byRecreateKey"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "fields": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "fields"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "recreate": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "recreate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "restore"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reads": {
+                "required": [
+                  "marker"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    },
+    "grant": {
+      "type": "object",
+      "description": "One resource's granted capability set, returned at registration and bound to approvals through its digest. Granted = declared and allowed by policy. Assurance never raises a grant; a declared (untested) item cannot support any read-derived conclusion, retry or 'atomic' label (D13, D29).",
+      "required": [
+        "capture",
+        "ordering",
+        "versionKind",
+        "read",
+        "snapshots",
+        "reads",
+        "restore",
+        "assurance"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "capture": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "full",
+              "after_only",
+              "id_only"
+            ]
+          }
+        },
+        "ordering": {
+          "$ref": "#/$defs/resource/properties/ordering"
+        },
+        "versionKind": {
+          "$ref": "#/$defs/resource/properties/versionKind"
+        },
+        "read": {
+          "type": "boolean"
+        },
+        "snapshots": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "enum": [
+              "point_in_time",
+              "enumeration"
+            ]
+          }
+        },
+        "reads": {
+          "$ref": "#/$defs/resource/properties/reads"
+        },
+        "restore": {
+          "type": "object",
+          "required": [
+            "fields",
+            "recreate",
+            "conditionalWrite",
+            "retryFence",
+            "recreateIdentity"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "fields": {
+              "enum": [
+                "unsupported",
+                "checked_write",
+                "atomic_cas"
+              ]
+            },
+            "recreate": {
+              "enum": [
+                "unsupported",
+                "recreate_supported"
+              ]
+            },
+            "conditionalWrite": {
+              "enum": [
+                "none",
+                "value_cas",
+                "version_cas"
+              ]
+            },
+            "retryFence": {
+              "$ref": "#/$defs/resource/properties/restore/properties/retryFence"
+            },
+            "recreateIdentity": {
+              "enum": [
+                "none",
+                "original_id",
+                "recreate_key"
+              ]
+            },
+            "platformIdempotency": {
+              "$ref": "#/$defs/platformIdempotency"
+            }
+          },
+          "allOf": [
+            {
+              "if": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "version_cas"
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                },
+                "required": [
+                  "retryFence"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "fields": {
+                    "const": "atomic_cas"
+                  },
+                  "conditionalWrite": {
+                    "const": "version_cas"
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "fields": {
+                    "const": "atomic_cas"
+                  }
+                },
+                "required": [
+                  "fields"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "conditionalWrite": {
+                    "enum": [
+                      "value_cas",
+                      "version_cas"
+                    ]
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "fields": {
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "fields"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            {
+              "if": {
+                "properties": {
+                  "recreate": {
+                    "const": "unsupported"
+                  }
+                },
+                "required": [
+                  "recreate"
+                ]
+              },
+              "then": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "recreate": {
+                        "const": "none"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "assurance": {
+          "type": "object",
+          "required": [
+            "level",
+            "fence",
+            "version",
+            "reads",
+            "snapshots",
+            "capture"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "level": {
+              "type": "object",
+              "required": [
+                "fields",
+                "recreate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "fields": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "recreate": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                }
+              }
+            },
+            "fence": {
+              "type": "object",
+              "required": [
+                "fields",
+                "recreate"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "fields": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "recreate": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                }
+              },
+              "description": "A version_cas fence and its atomic_cas level are conformance-tested together (rule R4)."
+            },
+            "version": {
+              "enum": [
+                "declared",
+                "conformance_tested"
+              ]
+            },
+            "reads": {
+              "type": "object",
+              "required": [
+                "byId"
+              ],
+              "additionalProperties": false,
+              "properties": {
+                "byId": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "byRecreateKey": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "marker": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "keyStatusLookup": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                }
+              },
+              "description": "Assurance of each granted read guarantee. Only a conformance_tested read can support verified, not_applied, diverged or retry_ready (D29)."
+            },
+            "snapshots": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "point_in_time": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "enumeration": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                }
+              },
+              "description": "Assurance of each granted snapshot consistency kind. Only a conformance_tested kind can be admitted as trusted baseline; anything else stays provisional (03 section 3, D29)."
+            },
+            "capture": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "full": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "after_only": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                },
+                "id_only": {
+                  "enum": [
+                    "declared",
+                    "conformance_tested"
+                  ]
+                }
+              },
+              "description": "Assurance of each granted capture mode, stamped on every event at ingest. Events of a mode that is not conformance_tested are event_provisional and never set trusted record state (02 section 2.1, D32)."
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "properties": {
+                  "retryFence": {
+                    "properties": {
+                      "fields": {
+                        "const": "version_cas"
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                },
+                "required": [
+                  "retryFence"
+                ]
+              },
+              "assurance": {
+                "properties": {
+                  "fence": {
+                    "properties": {
+                      "fields": {
+                        "const": "conformance_tested"
+                      }
+                    },
+                    "required": [
+                      "fields"
+                    ]
+                  }
+                },
+                "required": [
+                  "fence"
+                ]
+              }
+            },
+            "required": [
+              "restore",
+              "assurance"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "level": {
+                    "properties": {
+                      "fields": {
+                        "const": "conformance_tested"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "restore": {
+                "anyOf": [
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "fields": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "fields"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  },
+                  {
+                    "properties": {
+                      "retryFence": {
+                        "properties": {
+                          "recreate": {
+                            "const": "instruction_marker"
+                          }
+                        },
+                        "required": [
+                          "recreate"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "retryFence"
+                    ]
+                  }
+                ]
+              }
+            },
+            "required": [
+              "restore"
+            ]
+          },
+          "then": {
+            "properties": {
+              "reads": {
+                "required": [
+                  "marker"
+                ]
+              },
+              "assurance": {
+                "properties": {
+                  "reads": {
+                    "required": [
+                      "marker"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "snapshots": {
+                "contains": {
+                  "const": "point_in_time"
+                }
+              }
+            },
+            "required": [
+              "snapshots"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "snapshots": {
+                    "required": [
+                      "point_in_time"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "snapshots": {
+                "contains": {
+                  "const": "enumeration"
+                }
+              }
+            },
+            "required": [
+              "snapshots"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "snapshots": {
+                    "required": [
+                      "enumeration"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "contains": {
+                  "const": "full"
+                }
+              }
+            },
+            "required": [
+              "capture"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "capture": {
+                    "required": [
+                      "full"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "contains": {
+                  "const": "after_only"
+                }
+              }
+            },
+            "required": [
+              "capture"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "capture": {
+                    "required": [
+                      "after_only"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "contains": {
+                  "const": "id_only"
+                }
+              }
+            },
+            "required": [
+              "capture"
+            ]
+          },
+          "then": {
+            "properties": {
+              "assurance": {
+                "properties": {
+                  "capture": {
+                    "required": [
+                      "id_only"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

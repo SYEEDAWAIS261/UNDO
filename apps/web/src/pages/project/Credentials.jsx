@@ -20,23 +20,57 @@ const GRACE = [['0', 'Stop it immediately'], ['60', 'Keep it for 1 hour'], ['144
 
 /** The permission sets offered for a new key. The scopes themselves come from the API. */
 const PRESETS = [
-  { value: 'connector', label: 'Application connector (recommended)', text: 'Lets your application record changes and apply approved restores. It cannot read history or start restores.' },
+  { value: 'connector', label: 'Application connector (recommended)', text: 'Lets your application record changes and apply approved restores. It cannot read history or start restores.', v2Text: 'Lets the connector register itself, record changes, send snapshots and apply approved restores. It cannot read history or start restores.' },
   { value: 'developer', label: 'Developer', text: 'Also reads history, requests restores and reports incidents, for your own scripts and tools. It cannot approve restores.' },
   { value: 'custom', label: 'Custom', text: 'Choose each permission yourself.' },
 ];
 
+/** v1 keys work with the current SDK. v2 keys work only with protocol v2 connectors. */
+const KINDS = [
+  { value: 'legacy', label: 'For the current SDK (protocol v1)', text: 'Works with the UNDO SDK and webhooks you use today.' },
+  { value: 'single_instance', label: 'For one protocol v2 connector', text: 'Works only with a protocol v2 connector. Its first registration ties it to that one installation.' },
+  { value: 'multi_instance', label: 'For a hosted runtime (protocol v2)', text: 'Registers up to a set number of installations of the connectors you list. Needs a confirmed authenticator code.' },
+];
+
+/** The API takes v1 permission names in `scopes` and the protocol v2 ones in `connectorScopes`. */
+const splitScopes = (list, catalog) => {
+  const v2Only = new Set((catalog?.v2?.scopes || []).map((s) => s.name));
+  const connector = list.filter((s) => v2Only.has(s));
+  const v1 = list.filter((s) => !v2Only.has(s));
+  return { ...(v1.length ? { scopes: v1 } : {}), ...(connector.length ? { connectorScopes: connector } : {}) };
+};
+
+/** Every permission the catalog knows: the v1 ones and, for v2 keys, the protocol v2 ones. */
+const scopeCatalog = (catalog, v2) => (catalog ? { scopes: [...catalog.scopes, ...(v2 ? catalog.v2?.scopes || [] : [])] } : null);
 /** Names of a key's permissions, from the catalog the API sends with the list. */
-const labelsOf = (scopes, catalog) => scopes.map((s) => catalog?.scopes.find((c) => c.name === s)?.label || s);
+const labelsOf = (scopes, catalog) => scopes.map((s) => [...(catalog?.scopes || []), ...(catalog?.v2?.scopes || [])].find((c) => c.name === s)?.label || s);
+
+const STATE_TEXT = { pending: 'Waiting for its first registration', bound: 'Tied to one connector installation', active: 'Registers installations itself' };
+function KeyKind({ credential }) {
+  if (credential.mode === 'legacy') return <span className="sub">Protocol v1 key</span>;
+  const ids = credential.instances?.join(', ');
+  if (credential.state === 'revoked') return <span className="sub">Protocol v2 key{ids ? `. It was tied to ${ids}` : ''}</span>;
+  return (
+    <span className="sub">
+      Protocol v2 key. {STATE_TEXT[credential.state] || credential.state}{ids ? `: ${ids}` : ''}
+      {credential.mode === 'multi_instance' && ` (up to ${credential.instanceLimit})`}
+      {credential.rekey && '. Its first registration may replace the installation key'}
+      {credential.replaced && '. Replaced: it keeps its installations until it expires'}
+    </span>
+  );
+}
 
 function Permissions({ credential, catalog }) {
   const denied = credential.lastDenied;
+  // One block, so its lines stack in the narrow layout too.
   return (
-    <>
+    <div>
       {credential.legacy
         ? <span>Full access <span className="sub">Created before permissions. Rotate it to choose fewer.</span></span>
         : <span>{labelsOf(credential.scopes, catalog).join(', ')}</span>}
+      <KeyKind credential={credential} />
       {denied && <span className="sub text-danger">Refused a request that needs {labelsOf([denied.scope], catalog)[0]}, <Time value={denied.at} /></span>}
-    </>
+    </div>
   );
 }
 
@@ -82,14 +116,30 @@ export default function Credentials() {
   const [revoking, setRevoking] = useState(null);
   const [grace, setGrace] = useState('1440');
   const [secret, setSecret] = useState(null);
+  const [kind, setKind] = useState('legacy');
+  const [bindTo, setBindTo] = useState('');
+  const [rekey, setRekey] = useState(false);
+  const [limit, setLimit] = useState('10');
+  const [connectorIds, setConnectorIds] = useState('');
+  const connectors = useGet(`/projects/${project.id}/connectors`);
+  const instances = connectors.data?.instances || [];
+  const multiAllowed = Boolean(connectors.data?.policy?.credentials.allowMultiInstance);
+  const v2 = kind !== 'legacy';
   const form = useZodForm(z.object({ name: z.string().trim().min(1, 'Enter a name').max(60), expiresInDays: z.string() }), { name: '', expiresInDays: '' });
-  const chosen = preset === 'custom' ? custom : catalog?.presets[preset] || [];
+  const presets = v2 ? { connector: catalog?.v2?.presets.connector } : catalog?.presets;
+  const chosen = preset === 'custom' ? custom : presets?.[preset] || [];
   const startRotate = (c) => { setRotating(c); setKeep(c.scopes); };
   // While approvers must step up, a key that can approve is made only after a fresh code.
   const stepUp = useStepUp();
-  const rotate = useAct(() => stepUp.run(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), scopes: keep })), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
+  const rotate = useAct(() => stepUp.run(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), ...splitScopes(keep, catalog) })), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
   const revoke = useAct(() => api.delete(`${path}/${revoking.id}`), { success: 'The key was revoked', onSuccess: () => setRevoking(null) });
-  const closeCreate = () => { setCreating(false); setPreset('connector'); setCustom([]); };
+  const closeCreate = () => { setCreating(false); setPreset('connector'); setCustom([]); setKind('legacy'); setBindTo(''); setRekey(false); };
+  const chooseKind = (value) => { setKind(value); setPreset('connector'); setCustom([]); };
+  const v2Fields = () => {
+    if (kind === 'single_instance') return bindTo ? { bindTo, ...(rekey ? { rekey: true } : {}) } : {};
+    if (kind === 'multi_instance') return { instanceLimit: Number(limit), connectorIds: connectorIds.split(/[\s,]+/).filter(Boolean) };
+    return {};
+  };
   return (
     <>
       <Panel title="API keys" text="Keys sign every request from your backend. Each key has only the permissions chosen for it. The secret is stored encrypted and shown only once." actions={<Button onClick={() => setCreating(true)}><Add />New key</Button>}>
@@ -106,13 +156,14 @@ export default function Credentials() {
         )}</QueryView>
       </Panel>
       <p className="text-muted mt-3">Never put a secret key in browser or mobile code. <Link to="/docs/security">Security guide</Link></p>
+      <ConnectorInstances project={project} query={connectors} stepUp={stepUp} />
 
       {stepUp.dialog}
       <Modal show={creating && !stepUp.asking} onHide={closeCreate} centered aria-labelledby="new-key"><form noValidate onSubmit={form.submit(async (v) => {
         if (!chosen.length) throw new Error('Choose at least one permission');
         let data;
         try {
-          ({ data } = await stepUp.run(() => api.post(path, { name: v.name, expiresInDays: v.expiresInDays ? Number(v.expiresInDays) : null, scopes: chosen })));
+          ({ data } = await stepUp.run(() => api.post(path, { name: v.name, expiresInDays: v.expiresInDays ? Number(v.expiresInDays) : null, ...splitScopes(chosen, catalog), mode: kind, ...v2Fields() })));
         } catch (error) {
           if (error.cancelled) return;
           throw error;
@@ -125,16 +176,56 @@ export default function Credentials() {
           <Field form={form} name="name" label="Name" placeholder="Production server" autoFocus />
           <Field form={form} name="expiresInDays" label="Expires" as="select"><option value="">Never</option><option value="30">After 30 days</option><option value="90">After 90 days</option><option value="365">After one year</option></Field>
           <fieldset>
+            <legend className="form-label fs-6 mb-1">Use</legend>
+            <p className="form-text mt-0">Fixed when the key is made.</p>
+            {KINDS.filter((k) => k.value !== 'multi_instance' || multiAllowed).map((k) => (
+              <div className="form-check" key={k.value}>
+                <input id={`kind-${k.value}`} type="radio" name="kind" className="form-check-input" checked={kind === k.value} onChange={() => chooseKind(k.value)} />
+                <label className="form-check-label" htmlFor={`kind-${k.value}`}>{k.label}</label>
+                <div className="form-text mt-0">{k.text}</div>
+              </div>
+            ))}
+            {kind === 'single_instance' && instances.some((i) => i.status === 'active') && (
+              <div className="mt-3">
+                <label className="form-label" htmlFor="bind-to">Connector installation</label>
+                <select id="bind-to" className="form-select" value={bindTo} onChange={(e) => { setBindTo(e.target.value); if (!e.target.value) setRekey(false); }}>
+                  <option value="">A new installation (tied at its first registration)</option>
+                  {instances.filter((i) => i.status === 'active').map((i) => <option key={i.id} value={i.id}>{i.displayName || i.connectorId} ({i.id})</option>)}
+                </select>
+                {bindTo && (
+                  <div className="form-check mt-2">
+                    <input id="rekey" type="checkbox" className="form-check-input" checked={rekey} onChange={(e) => setRekey(e.target.checked)} />
+                    <label className="form-check-label" htmlFor="rekey">The installation lost its installation key</label>
+                    <div className="form-text mt-0">Its first registration may present a new installation key, once. Needs a confirmed authenticator code.</div>
+                  </div>
+                )}
+              </div>
+            )}
+            {kind === 'multi_instance' && (
+              <div className="mt-3 form-stack">
+                <div>
+                  <label className="form-label" htmlFor="instance-limit">Most installations</label>
+                  <input id="instance-limit" type="number" min="1" max="100" className="form-control" value={limit} onChange={(e) => setLimit(e.target.value)} />
+                </div>
+                <div>
+                  <label className="form-label" htmlFor="connector-ids">Connectors it may register</label>
+                  <input id="connector-ids" className="form-control" placeholder="org.example.shop" value={connectorIds} onChange={(e) => setConnectorIds(e.target.value)} />
+                  <div className="form-text">Connector ids, separated by commas or spaces.</div>
+                </div>
+              </div>
+            )}
+          </fieldset>
+          <fieldset>
             <legend className="form-label fs-6 mb-1">Permissions</legend>
             <p className="form-text mt-0">They cannot be changed later. To change them, rotate the key.</p>
-            {PRESETS.map((p) => (
+            {PRESETS.filter((p) => !v2 || p.value !== 'developer').map((p) => (
               <div className="form-check" key={p.value}>
                 <input id={`preset-${p.value}`} type="radio" name="preset" className="form-check-input" checked={preset === p.value} onChange={() => setPreset(p.value)} />
                 <label className="form-check-label" htmlFor={`preset-${p.value}`}>{p.label}</label>
-                <div className="form-text mt-0">{p.text}</div>
+                <div className="form-text mt-0">{v2 && p.v2Text ? p.v2Text : p.text}</div>
               </div>
             ))}
-            {preset === 'custom' && catalog && <div className="mt-3"><ScopeChecks catalog={catalog} value={custom} onChange={setCustom} /></div>}
+            {preset === 'custom' && catalog && <div className="mt-3"><ScopeChecks catalog={scopeCatalog(catalog, v2)} value={custom} onChange={setCustom} /></div>}
             {preset === 'custom' && !custom.length && <p className="form-text text-danger mt-2">Choose at least one permission.</p>}
             <ApproveWarning scopes={chosen} project={project} />
           </fieldset>
@@ -147,7 +238,7 @@ export default function Credentials() {
           <div className="mt-3">
             <div className="form-label">Permissions of the new key</div>
             <p className="form-text mt-0">The new key can keep or drop the old key&apos;s permissions, never add any.</p>
-            <ScopeChecks catalog={catalog} value={keep} onChange={setKeep} allowed={rotating.scopes} />
+            <ScopeChecks catalog={scopeCatalog(catalog, rotating.mode !== 'legacy')} value={keep} onChange={setKeep} allowed={rotating.scopes} />
             {!keep.length && <p className="form-text text-danger mt-2">Keep at least one permission.</p>}
           </div>
         )}
@@ -161,3 +252,34 @@ export default function Credentials() {
     </>
   );
 }
+
+const HEALTH = { ok: 'Has an active key', no_credential: 'No active key' };
+
+/** Protocol v2 connector installations and what the server granted each of them. */
+function ConnectorInstances({ project, query, stepUp }) {
+  const [revoking, setRevoking] = useState(null);
+  const base = `/projects/${project.id}/connectors`;
+  const revoke = useAct(() => api.post(`${base}/${revoking.id}/revoke`), { success: 'The installation was revoked', onSuccess: () => setRevoking(null) });
+  const restore = useAct((id) => stepUp.run(() => api.post(`${base}/${id}/restore`)), { success: 'The installation was restored. Create a key tied to it to connect it again' });
+  if (!query.data?.instances.length) return null;
+  return (
+    <>
+      <Panel className="mt-4" title="Protocol v2 connector installations" text="Each installation registered itself with a protocol v2 key. What it may do is the lower of what it declares and the project policy. Nothing is marked as tested until conformance tests exist.">
+        <DataTable caption="Connector installations" rows={query.data.instances} columns={[
+          { label: 'Connector', render: (i) => <div><strong style={{ fontWeight: 600 }}>{i.displayName || i.connectorId}</strong><span className="sub">{i.connectorId} {i.connectorVersion}</span></div> },
+          { label: 'Installation', render: (i) => <span className="d-inline-flex align-items-center"><code>{i.id}</code><CopyButton value={i.id} label="Copy installation id" /></span> },
+          { label: 'Resources', render: (i) => <div><span>{i.resources.filter((r) => r.status === 'active').map((r) => r.resource).join(', ') || 'None'}</span><span className="sub">{plural(i.resources.reduce((n, r) => n + r.downgrades.length, 0), 'capability', 'capabilities')} limited by policy</span></div> },
+          { label: 'Registered', render: (i) => <div><Time value={i.lastRegisteredAt} /><span className="sub">{plural(i.registrations, 'registration')}, policy revision {i.policyRevision}</span></div> },
+          { label: 'Status', render: (i) => <div><Status type="credential" value={i.status === 'revoked' ? 'revoked' : 'active'} /><span className="sub">{HEALTH[i.credential]}</span></div> },
+          { label: 'Actions', hideLabel: true, right: true, render: (i) => (i.status === 'active'
+            ? <Button size="sm" variant="outline-danger" onClick={() => setRevoking(i)}>Revoke</Button>
+            : <Button size="sm" variant="outline" disabled={restore.isPending} onClick={() => restore.mutate(i.id)}>Restore</Button>) },
+        ]} />
+      </Panel>
+      <ConfirmDialog show={Boolean(revoking)} title={`Revoke installation ${revoking?.id}`} confirmLabel="Revoke installation" tone="danger" busy={revoke.isPending} onClose={() => setRevoking(null)} onConfirm={() => revoke.mutate()}>
+        No key can act for this installation any more, and its registrations are refused until an owner restores it.
+      </ConfirmDialog>
+    </>
+  );
+}
+

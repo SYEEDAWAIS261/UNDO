@@ -7,10 +7,17 @@ import * as team from '../services/team.service.js';
 import { audit } from '../services/audit.service.js';
 import { saveEndpoint, sendTestWebhook, serializeEndpoint } from '../services/webhook.service.js';
 import { scopeCatalog } from '../services/scope.service.js';
+import shared from '@undo/shared';
 import { badRequest, forbidden, notFound } from '../utils/errors.js';
 
 const { z } = v;
+/** The manifest schema's connector.id pattern (docs/protocol/v2/schemas/manifest.schema.json). */
+const CONNECTOR_ID = /^[a-z0-9]+(\.[a-z0-9-]+){1,6}$/;
 const id = v.idParam;
+/** Protocol v2 keys only: connector:register and snapshots:write. */
+const connectorScopeList = z.array(z.enum(shared.V2_ONLY_SCOPES)).min(1).max(4).describe('Protocol v2 keys only');
+/** The permissions asked for: `scopes` (v1 names) and `connectorScopes` (v2-only names), or none. */
+const joinScopes = (b) => (b.scopes || b.connectorScopes ? [...(b.scopes || []), ...(b.connectorScopes || [])] : undefined);
 const child = (name) => id.extend({ [name]: z.string().max(64) });
 const tag = 'Projects';
 
@@ -84,27 +91,55 @@ export const projectRoutes = [
     method: 'get', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', summary: 'API keys of a project', params: id,
     handler: async ({ auth, params }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
-      const rows = (await ApiCredential.find({ project: project._id }).sort({ createdAt: -1 })).map(projects.serializeCredential);
+      const rows = (await projects.withInstanceIds(ApiCredential.find({ project: project._id }).sort({ createdAt: -1 }))).map(projects.serializeCredential);
       return reply(rows, scopeCatalog());
     },
   },
   {
     method: 'post', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', status: 201, summary: 'Create an API key', params: id,
-    description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).',
-    body: z.object({ name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish(), scopes: v.scopeList.optional() }),
+    description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).\n\n'
+      + '`mode` (fixed at creation): `legacy` (the default) makes a v1 key, which works on v1 routes only and can hold v1 scopes only. `single_instance` and `multi_instance` make protocol v2 connector keys, which work on `/api/v2` routes only (v1 routes refuse them with 403 `PROTOCOL_DOWNGRADE_REFUSED`) and may also hold `connector:register` and `snapshots:write`, sent in `connectorScopes` (`scopes` keeps the v1 names only); without either they get `events:write`, `restores:handle`, `connector:register` and `snapshots:write`. '
+      + 'A `single_instance` key starts pending and is bound by its first registration, or is bound at once with `bindTo` (a connector instance id). `bindTo` with `rekey: true` lets its first registration present a new instance key for that instance, once, and needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`). '
+      + 'A `multi_instance` key needs `instanceLimit` (1–100) and `connectorIds`, the connector policy `credentials.allowMultiInstance` (403 `POLICY_VIOLATION`), the plan feature (402 `PLAN_FEATURE_REQUIRED`) and a confirmed authenticator code.',
+    body: z.object({
+      name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish(),
+      mode: z.enum(['legacy', 'single_instance', 'multi_instance']).default('legacy'),
+      // The frozen v1 list, exactly as before protocol v2. The v2-only scopes travel apart.
+      scopes: v.scopeList.optional(),
+      connectorScopes: connectorScopeList.optional(),
+      bindTo: z.string().regex(/^cin_[a-z0-9]{24}$/, 'A connector instance id').optional(),
+      rekey: z.boolean().optional(),
+      instanceLimit: z.number().int().min(1).max(100).optional(),
+      connectorIds: z.array(z.string().regex(CONNECTOR_ID, 'A reverse-DNS connector id such as org.example.shop')).min(1).max(20).optional(),
+    }).superRefine((b, ctx) => {
+      if (b.mode === 'legacy') {
+        for (const field of ['connectorScopes', 'bindTo', 'rekey', 'instanceLimit', 'connectorIds']) if (b[field] !== undefined) ctx.addIssue({ code: 'custom', path: [field], message: 'Only for protocol v2 keys' });
+      }
+      if (b.mode === 'single_instance') for (const field of ['instanceLimit', 'connectorIds']) if (b[field] !== undefined) ctx.addIssue({ code: 'custom', path: [field], message: 'Only for multi_instance keys' });
+      if (b.mode === 'multi_instance') {
+        if (b.instanceLimit === undefined) ctx.addIssue({ code: 'custom', path: ['instanceLimit'], message: 'Required for multi_instance keys' });
+        if (!b.connectorIds) ctx.addIssue({ code: 'custom', path: ['connectorIds'], message: 'Required for multi_instance keys' });
+      }
+    }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
       const expiresAt = body.expiresInDays ? new Date(Date.now() + body.expiresInDays * 86400_000) : undefined;
-      return projects.addCredential(project, { name: body.name, expiresAt, scopes: body.scopes }, { auth, req });
+      if (body.mode === 'legacy') return projects.addCredential(project, { name: body.name, expiresAt, scopes: body.scopes }, { auth, req });
+      return projects.addCredential(project, {
+        name: body.name, expiresAt, scopes: joinScopes(body), mode: body.mode, bindTo: body.bindTo, rekey: body.rekey, instanceLimit: body.instanceLimit, connectorIds: body.connectorIds,
+      }, { auth, req });
     },
   },
   {
     method: 'post', path: '/projects/:id/credentials/rotate', auth: 'user', tag: 'Credentials', status: 201, summary: 'Replace an API key', params: id,
-    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).',
-    body: z.object({ credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0), scopes: v.scopeList.optional() }),
+    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`). A protocol v2 key also lists the v2-only scopes to keep in `connectorScopes`. A replacement for a `multi_instance` key, or for a key with an unused rekey, needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`), and a `multi_instance` replacement also needs the connector policy and plan feature.',
+    body: z.object({
+      credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0), scopes: v.scopeList.optional(),
+      connectorScopes: connectorScopeList.optional(),
+    }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
-      return projects.rotateCredential(project, body, { auth, req });
+      return projects.rotateCredential(project, { credentialId: body.credentialId, graceMinutes: body.graceMinutes, scopes: joinScopes(body) }, { auth, req });
     },
   },
   {
