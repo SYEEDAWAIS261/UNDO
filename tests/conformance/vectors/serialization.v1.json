@@ -1,0 +1,231 @@
+{
+  "suite": "serialization",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "v1 serialize(), canonicalJson() and isEqual(). Inputs that JSON cannot carry use {\"@type\": ...} (date, bigint, undefined, number for NaN/Infinity, bytes, set, map); inputJson is parsed with the language's ordinary JSON parser so \"__proto__\" becomes an own key.",
+  "cases": [
+    {
+      "id": "date-to-iso-utc",
+      "fn": "serialize",
+      "input": {
+        "at": {
+          "@type": "date",
+          "value": "2026-12-29T10:00:00+05:00"
+        }
+      },
+      "expect": {
+        "at": "2026-12-29T05:00:00.000Z"
+      }
+    },
+    {
+      "id": "bigint-to-decimal-string",
+      "fn": "serialize",
+      "input": {
+        "n": {
+          "@type": "bigint",
+          "value": "12345678901234567890"
+        }
+      },
+      "expect": {
+        "n": "12345678901234567890"
+      }
+    },
+    {
+      "id": "undefined-dropped-in-objects-null-in-arrays",
+      "fn": "serialize",
+      "input": {
+        "a": {
+          "@type": "undefined"
+        },
+        "b": [
+          1,
+          {
+            "@type": "undefined"
+          },
+          3
+        ]
+      },
+      "expect": {
+        "b": [
+          1,
+          null,
+          3
+        ]
+      }
+    },
+    {
+      "id": "nan-refused",
+      "fn": "serialize",
+      "input": {
+        "x": {
+          "@type": "number",
+          "value": "NaN"
+        }
+      },
+      "expectError": "SERIALIZATION_ERROR"
+    },
+    {
+      "id": "infinity-refused",
+      "fn": "serialize",
+      "input": {
+        "x": {
+          "@type": "number",
+          "value": "Infinity"
+        }
+      },
+      "expectError": "SERIALIZATION_ERROR"
+    },
+    {
+      "id": "proto-key-refused",
+      "fn": "serialize",
+      "inputJson": "{\"__proto__\":{\"a\":1}}",
+      "expectError": "SERIALIZATION_ERROR"
+    },
+    {
+      "id": "constructor-key-refused",
+      "fn": "serialize",
+      "input": {
+        "constructor": 1
+      },
+      "expectError": "SERIALIZATION_ERROR"
+    },
+    {
+      "id": "binary-refused",
+      "fn": "serialize",
+      "input": {
+        "b": {
+          "@type": "bytes",
+          "hex": "0102"
+        }
+      },
+      "expectError": "SERIALIZATION_ERROR"
+    },
+    {
+      "id": "set-to-array-map-to-object",
+      "fn": "serialize",
+      "input": {
+        "s": {
+          "@type": "set",
+          "items": [
+            1,
+            2
+          ]
+        },
+        "m": {
+          "@type": "map",
+          "entries": [
+            [
+              "k",
+              "v"
+            ]
+          ]
+        }
+      },
+      "expect": {
+        "s": [
+          1,
+          2
+        ],
+        "m": {
+          "k": "v"
+        }
+      }
+    },
+    {
+      "id": "canonical-json-nested",
+      "fn": "canonicalJson",
+      "input": {
+        "b": 1,
+        "a": {
+          "d": [
+            3,
+            {
+              "y": 1,
+              "x": 2
+            }
+          ],
+          "c": null
+        }
+      },
+      "expect": "{\"a\":{\"c\":null,\"d\":[3,{\"x\":2,\"y\":1}]},\"b\":1}"
+    },
+    {
+      "id": "canonical-json-integer-like-keys-v1-quirk",
+      "fn": "canonicalJson",
+      "input": {
+        "2": "y",
+        "10": "x",
+        "E": 3,
+        "e": 2,
+        "é": 1
+      },
+      "expect": "{\"2\":\"y\",\"10\":\"x\",\"E\":3,\"e\":2,\"é\":1}",
+      "note": "v1 only, server-internal: integer-like keys come first in numeric order (a JavaScript object-ordering effect). v2 uses RFC 8785 instead; see canonical-json.v2.proposed.json."
+    },
+    {
+      "id": "is-equal-1",
+      "fn": "isEqual",
+      "input": {
+        "a": {
+          "a": 1,
+          "b": 2
+        },
+        "b": {
+          "b": 2,
+          "a": 1
+        }
+      },
+      "expect": true
+    },
+    {
+      "id": "is-equal-2",
+      "fn": "isEqual",
+      "input": {
+        "a": [
+          1,
+          2
+        ],
+        "b": [
+          2,
+          1
+        ]
+      },
+      "expect": false
+    },
+    {
+      "id": "is-equal-3",
+      "fn": "isEqual",
+      "input": {
+        "a": {
+          "a": null
+        },
+        "b": {}
+      },
+      "expect": false
+    },
+    {
+      "id": "is-equal-4",
+      "fn": "isEqual",
+      "input": {
+        "a": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        },
+        "b": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        }
+      },
+      "expect": true
+    }
+  ]
+}

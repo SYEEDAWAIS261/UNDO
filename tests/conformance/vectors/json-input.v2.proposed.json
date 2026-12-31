@@ -1,0 +1,294 @@
+{
+  "suite": "json-input",
+  "protocol": "2.0",
+  "status": "proposed",
+  "source": "reference implementation of rules J1–J6 (scratch)",
+  "description": "Whole v2 request bodies. expect is the canonical form of an accepted body (or \"accepted\" for the record-depth cases); expectError is the error code. input.hex is raw bytes; input.text is UTF-8 text. Depth convention (J6): the body is depth 1 and every object and array counts; the body may reach 40. Record values (before, after, state, record, values) may nest at most 33 containers, as v1 serialize accepts; the capture cases show the record rule inside a body that is itself within 40.",
+  "cases": [
+    {
+      "id": "valid-body",
+      "rule": "J1-J6",
+      "input": {
+        "text": "{\"b\":[1,2.50],\"a\":{\"x\":\"é\"}}"
+      },
+      "expect": "{\"a\":{\"x\":\"é\"},\"b\":[1,2.5]}"
+    },
+    {
+      "id": "invalid-utf8-byte",
+      "rule": "J1",
+      "input": {
+        "hex": "7b2261223a22ff227d"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "encoded-surrogate-bytes",
+      "rule": "J1",
+      "input": {
+        "hex": "7b2261223a22eda080227d"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "bom",
+      "rule": "J1",
+      "input": {
+        "hex": "efbbbf7b7d"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "top-level-array",
+      "rule": "J2",
+      "input": {
+        "text": "[1]"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "trailing-data",
+      "rule": "J2",
+      "input": {
+        "text": "{} {}"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "trailing-comma",
+      "rule": "J2",
+      "input": {
+        "text": "{\"a\":1,}"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "comment",
+      "rule": "J2",
+      "input": {
+        "text": "{\"a\":1 /* c */}"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "raw-control-character-in-string",
+      "rule": "J2",
+      "input": {
+        "text": "{\"a\":\"x\ty\"}"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "infinity-literal",
+      "rule": "J2",
+      "input": {
+        "text": "{\"a\":Infinity}"
+      },
+      "expectError": "INVALID_JSON"
+    },
+    {
+      "id": "lone-high-surrogate-escape",
+      "rule": "J3",
+      "input": {
+        "text": "{\"a\":\"\\ud800\"}"
+      },
+      "expectError": "LONE_SURROGATE"
+    },
+    {
+      "id": "lone-low-surrogate-escape",
+      "rule": "J3",
+      "input": {
+        "text": "{\"a\":\"\\udc00x\"}"
+      },
+      "expectError": "LONE_SURROGATE"
+    },
+    {
+      "id": "lone-surrogate-in-key",
+      "rule": "J3",
+      "input": {
+        "text": "{\"\\ud800\":1}"
+      },
+      "expectError": "LONE_SURROGATE"
+    },
+    {
+      "id": "valid-surrogate-pair",
+      "rule": "J3",
+      "input": {
+        "text": "{\"a\":\"\\ud83d\\ude00\"}"
+      },
+      "expect": "{\"a\":\"😀\"}"
+    },
+    {
+      "id": "duplicate-key",
+      "rule": "J4",
+      "input": {
+        "text": "{\"a\":1,\"a\":2}"
+      },
+      "expectError": "DUPLICATE_KEY"
+    },
+    {
+      "id": "duplicate-key-after-unescape",
+      "rule": "J4",
+      "input": {
+        "text": "{\"a\":1,\"\\u0061\":2}"
+      },
+      "expectError": "DUPLICATE_KEY"
+    },
+    {
+      "id": "duplicate-key-nested",
+      "rule": "J4",
+      "input": {
+        "text": "{\"x\":{\"k\":1,\"k\":1}}"
+      },
+      "expectError": "DUPLICATE_KEY"
+    },
+    {
+      "id": "same-key-in-sibling-objects-is-fine",
+      "rule": "J4",
+      "input": {
+        "text": "{\"x\":{\"k\":1},\"y\":{\"k\":1}}"
+      },
+      "expect": "{\"x\":{\"k\":1},\"y\":{\"k\":1}}"
+    },
+    {
+      "id": "number-above-range",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":9007199254740993}"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "number-overflow",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":1e400}"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "number-underflow",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":1e-400}"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "number-leading-zero",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":01}"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "number-plus-sign",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":+1}"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "negative-zero",
+      "rule": "J5",
+      "input": {
+        "text": "{\"a\":-0.0}"
+      },
+      "expect": "{\"a\":0}"
+    },
+    {
+      "id": "forbidden-key-proto",
+      "rule": "J6",
+      "input": {
+        "text": "{\"__proto__\":{\"admin\":true}}"
+      },
+      "expectError": "FORBIDDEN_KEY"
+    },
+    {
+      "id": "forbidden-key-nested-constructor",
+      "rule": "J6",
+      "input": {
+        "text": "{\"a\":{\"constructor\":1}}"
+      },
+      "expectError": "FORBIDDEN_KEY"
+    },
+    {
+      "id": "depth-40",
+      "rule": "J6",
+      "input": {
+        "text": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+      },
+      "expect": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+    },
+    {
+      "id": "depth-41",
+      "rule": "J6",
+      "input": {
+        "text": "{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}"
+      },
+      "expectError": "TOO_DEEP"
+    },
+    {
+      "id": "depth-40-mixed-objects-and-arrays",
+      "rule": "J6",
+      "input": {
+        "text": "{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[1]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}"
+      },
+      "expect": "{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[1]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}"
+    },
+    {
+      "id": "depth-41-mixed-objects-and-arrays",
+      "rule": "J6",
+      "input": {
+        "text": "{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":[{\"a\":1}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}]}"
+      },
+      "expectError": "TOO_DEEP"
+    },
+    {
+      "id": "capture-record-33-levels-accepted",
+      "rule": "J6 record rule",
+      "input": {
+        "text": "{\"events\":[{\"sourceEventId\":\"e1\",\"order\":{\"sequence\":\"1\"},\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"CREATE\",\"capture\":\"full\",\"occurredAt\":\"2026-12-29T10:00:00.000Z\",\"after\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}]}",
+        "description": "capture body whose after record nests 33 containers"
+      },
+      "expect": "accepted",
+      "bodyDepth": 36
+    },
+    {
+      "id": "capture-record-34-levels-refused",
+      "rule": "J6 record rule",
+      "input": {
+        "text": "{\"events\":[{\"sourceEventId\":\"e1\",\"order\":{\"sequence\":\"1\"},\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"CREATE\",\"capture\":\"full\",\"occurredAt\":\"2026-12-29T10:00:00.000Z\",\"after\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":{\"a\":1}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}]}",
+        "description": "capture body whose after record nests 34 containers"
+      },
+      "expectError": "TOO_DEEP",
+      "bodyDepth": 37
+    }
+  ],
+  "observed": {
+    "note": "Informative. Observed 2026-12-29: Node v22.23.5, Express json parser as installed in this repository, PHP 8.3.6 json_decode with JSON_THROW_ON_ERROR.",
+    "express.json (v1 routes)": {
+      "invalid-utf8-byte": "accepted, byte replaced with U+FFFD",
+      "duplicate-key": "accepted, last value wins",
+      "lone-high-surrogate-escape": "accepted",
+      "number-above-range": "accepted, rounded to 9007199254740992",
+      "number-overflow": "accepted as Infinity, echoed as null"
+    },
+    "JSON.parse": {
+      "duplicate-key": "last value wins",
+      "lone-high-surrogate-escape": "accepted",
+      "bom": "refused",
+      "note": "Node 22 reviver context.source exposes number token text but cannot detect duplicates or surrogates"
+    },
+    "php json_decode": {
+      "duplicate-key": "last value wins",
+      "lone-high-surrogate-escape": "refused",
+      "invalid-utf8-byte": "refused",
+      "bom": "refused",
+      "number-overflow": "INF",
+      "number-underflow": "0.0",
+      "assoc=true": "{} becomes [] and {\"0\":..,\"1\":..} becomes a list when encoded again"
+    }
+  }
+}

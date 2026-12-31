@@ -1,0 +1,463 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:error",
+  "title": "Error response on signed connector routes (protocol 1.0 and 2.0)",
+  "description": "The v1 error envelope, unchanged. Covers every code a connector can receive on signed v1 and v2 connector routes; account and dashboard routes are out of scope. since gives the protocol version that introduced the code. VERIFICATION_FAILED is not an HTTP error: as in v1 it is the failure code recorded on a restore step. Messages are fixed texts chosen by code; no free text from a connector is ever stored or echoed (Phase 1 privacy rule). x-undo-errors gives the HTTP status and the retry class of every code: same = send the identical request again after Retry-After; fix = correct the request (a new nonce for a new request); resume = continue from GET; restart = start a new snapshot; stop = do not retry. A write that may have happened is never a retry: it is reported as status indeterminate and handled by verify (04 section 7). See 07-auth-signatures-canonical-json-errors.md.",
+  "type": "object",
+  "required": [
+    "success",
+    "error"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "success": {
+      "const": false
+    },
+    "error": {
+      "type": "object",
+      "required": [
+        "code",
+        "message",
+        "requestId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/code"
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "details": {
+          "type": [
+            "object",
+            "array"
+          ],
+          "description": "Codes, field paths and JSON pointers only, never a value from the request. v1 VALIDATION_ERROR sends an array."
+        },
+        "requestId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        }
+      }
+    }
+  },
+  "$defs": {
+    "code": {
+      "enum": [
+        "VALIDATION_ERROR",
+        "INVALID_JSON",
+        "PAYLOAD_TOO_LARGE",
+        "TOO_MANY_FIELDS",
+        "INVALID_FIELD_NAME",
+        "INVALID_RECORD",
+        "INVALID_CURSOR",
+        "SIGNATURE_REQUIRED",
+        "INVALID_NONCE",
+        "TIMESTAMP_OUT_OF_RANGE",
+        "REPLAY_DETECTED",
+        "INVALID_CREDENTIALS",
+        "INVALID_SIGNATURE",
+        "CREDENTIAL_REVOKED",
+        "CREDENTIAL_EXPIRED",
+        "PROJECT_DELETED",
+        "PROJECT_SUSPENDED",
+        "INSUFFICIENT_SCOPE",
+        "NOT_FOUND",
+        "IDEMPOTENCY_KEY_REUSED",
+        "LEASE_LOST",
+        "NOT_EXECUTING",
+        "USAGE_LIMIT_EXCEEDED",
+        "PLAN_LIMIT_REACHED",
+        "PLAN_FEATURE_REQUIRED",
+        "RATE_LIMITED",
+        "SERVER_BUSY",
+        "DATABASE_UNAVAILABLE",
+        "WRITE_NOT_CONFIRMED",
+        "SECRET_UNAVAILABLE",
+        "INTERNAL_ERROR",
+        "PROTOCOL_UNSUPPORTED",
+        "PROTOCOL_DOWNGRADE_REFUSED",
+        "INSTANCE_FORM_INVALID",
+        "INSTANCE_KEY_MISMATCH",
+        "INSTANCE_UNKNOWN",
+        "INSTANCE_MISMATCH",
+        "INSTANCE_REVOKED",
+        "INSTANCE_KEY_CONFLICT",
+        "INSTANCE_LIMIT_REACHED",
+        "CREDENTIAL_MODE_NOT_ALLOWED",
+        "CAPABILITY_NOT_GRANTED",
+        "POLICY_VIOLATION",
+        "MANIFEST_INVALID",
+        "DUPLICATE_KEY",
+        "LONE_SURROGATE",
+        "INVALID_NUMBER",
+        "NUMBER_OUT_OF_RANGE",
+        "FORBIDDEN_KEY",
+        "TOO_DEEP",
+        "VALUE_FORMAT_INVALID",
+        "SOURCE_EVENT_CONFLICT",
+        "ORDER_KEY_MISSING",
+        "ORDER_KEY_INVALID",
+        "SNAPSHOT_SEQUENCE_GAP",
+        "SNAPSHOT_CURSOR_MISMATCH",
+        "SNAPSHOT_PAGE_CONFLICT",
+        "SNAPSHOT_INCOMPLETE",
+        "SNAPSHOT_EXPIRED",
+        "STREAM_VOID_UNSUPPORTED",
+        "BASELINE_MISSING",
+        "RESTORE_UNSUPPORTED",
+        "LEGACY_NOT_GROUPABLE",
+        "GROUP_CYCLE",
+        "ACKNOWLEDGEMENT_REQUIRED",
+        "LEASE_SUPERSEDED",
+        "RESULT_DIGEST_MISMATCH",
+        "EVIDENCE_INVALID"
+      ]
+    }
+  },
+  "x-undo-errors": {
+    "VALIDATION_ERROR": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_JSON": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "PAYLOAD_TOO_LARGE": {
+      "http": 413,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "TOO_MANY_FIELDS": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_FIELD_NAME": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_RECORD": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_CURSOR": {
+      "http": 400,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "SIGNATURE_REQUIRED": {
+      "http": 401,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_NONCE": {
+      "http": 401,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "TIMESTAMP_OUT_OF_RANGE": {
+      "http": 401,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "REPLAY_DETECTED": {
+      "http": 401,
+      "retry": "fix",
+      "since": "1.0"
+    },
+    "INVALID_CREDENTIALS": {
+      "http": 401,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "INVALID_SIGNATURE": {
+      "http": 401,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "CREDENTIAL_REVOKED": {
+      "http": 401,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "CREDENTIAL_EXPIRED": {
+      "http": 401,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "PROJECT_DELETED": {
+      "http": 401,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "PROJECT_SUSPENDED": {
+      "http": 403,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "INSUFFICIENT_SCOPE": {
+      "http": 403,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "NOT_FOUND": {
+      "http": 404,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "IDEMPOTENCY_KEY_REUSED": {
+      "http": 409,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "LEASE_LOST": {
+      "http": 409,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "NOT_EXECUTING": {
+      "http": 409,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "USAGE_LIMIT_EXCEEDED": {
+      "http": 402,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "PLAN_LIMIT_REACHED": {
+      "http": 402,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "PLAN_FEATURE_REQUIRED": {
+      "http": 402,
+      "retry": "stop",
+      "since": "1.0"
+    },
+    "RATE_LIMITED": {
+      "http": 429,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "SERVER_BUSY": {
+      "http": 503,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "DATABASE_UNAVAILABLE": {
+      "http": 503,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "WRITE_NOT_CONFIRMED": {
+      "http": 503,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "SECRET_UNAVAILABLE": {
+      "http": 503,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "INTERNAL_ERROR": {
+      "http": 500,
+      "retry": "same",
+      "since": "1.0"
+    },
+    "PROTOCOL_UNSUPPORTED": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "PROTOCOL_DOWNGRADE_REFUSED": {
+      "http": 403,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "INSTANCE_FORM_INVALID": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "INSTANCE_KEY_MISMATCH": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "INSTANCE_UNKNOWN": {
+      "http": 404,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "INSTANCE_MISMATCH": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "INSTANCE_REVOKED": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "INSTANCE_KEY_CONFLICT": {
+      "http": 409,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "INSTANCE_LIMIT_REACHED": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "CREDENTIAL_MODE_NOT_ALLOWED": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "CAPABILITY_NOT_GRANTED": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "POLICY_VIOLATION": {
+      "http": 403,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "MANIFEST_INVALID": {
+      "http": 422,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "DUPLICATE_KEY": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "LONE_SURROGATE": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "INVALID_NUMBER": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "NUMBER_OUT_OF_RANGE": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "FORBIDDEN_KEY": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "TOO_DEEP": {
+      "http": 400,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "VALUE_FORMAT_INVALID": {
+      "http": 422,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "SOURCE_EVENT_CONFLICT": {
+      "http": 409,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "ORDER_KEY_MISSING": {
+      "http": 422,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "ORDER_KEY_INVALID": {
+      "http": 422,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "SNAPSHOT_SEQUENCE_GAP": {
+      "http": 409,
+      "retry": "resume",
+      "since": "2.0"
+    },
+    "SNAPSHOT_CURSOR_MISMATCH": {
+      "http": 409,
+      "retry": "resume",
+      "since": "2.0"
+    },
+    "SNAPSHOT_PAGE_CONFLICT": {
+      "http": 409,
+      "retry": "restart",
+      "since": "2.0"
+    },
+    "SNAPSHOT_INCOMPLETE": {
+      "http": 422,
+      "retry": "resume",
+      "since": "2.0"
+    },
+    "SNAPSHOT_EXPIRED": {
+      "http": 410,
+      "retry": "restart",
+      "since": "2.0"
+    },
+    "STREAM_VOID_UNSUPPORTED": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "BASELINE_MISSING": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "RESTORE_UNSUPPORTED": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "LEGACY_NOT_GROUPABLE": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "GROUP_CYCLE": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "ACKNOWLEDGEMENT_REQUIRED": {
+      "http": 428,
+      "retry": "fix",
+      "since": "2.0"
+    },
+    "LEASE_SUPERSEDED": {
+      "http": 409,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "RESULT_DIGEST_MISMATCH": {
+      "http": 409,
+      "retry": "stop",
+      "since": "2.0"
+    },
+    "EVIDENCE_INVALID": {
+      "http": 422,
+      "retry": "stop",
+      "since": "2.0"
+    }
+  }
+}

@@ -1,0 +1,411 @@
+{
+  "title": "Registration granted with downgrades",
+  "description": "Policy caps the declared capabilities. Every downgrade carries a fixed reason code. The policy was changed once from its defaults, so the grants carry policy revision 2.",
+  "validates": [
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/request/manifest",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/response/data/granted/product",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/response/data/granted/order",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/response/data/granted/customer",
+      "valid": true
+    }
+  ],
+  "policy": {
+    "restore.maxLevel": "checked_write",
+    "capture.allowedModes": [
+      "full",
+      "after_only"
+    ]
+  },
+  "request": {
+    "protocol": {
+      "supported": [
+        "2.0"
+      ]
+    },
+    "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+    "manifest": {
+      "manifestVersion": 1,
+      "connector": {
+        "id": "org.example.shopcart",
+        "version": "0.3.0",
+        "displayName": "Example shop",
+        "runtime": {
+          "language": "php",
+          "name": "undo-php",
+          "version": "0.1.0"
+        }
+      },
+      "stream": {
+        "allocation": "per_event"
+      },
+      "resources": [
+        {
+          "name": "product",
+          "label": "Product",
+          "labelField": "name",
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "capture": [
+            "full",
+            "after_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "counter"
+          },
+          "versionKind": "store_counter",
+          "reads": {
+            "byId": {
+              "consistency": "linearizable"
+            },
+            "marker": {
+              "consistency": "linearizable"
+            }
+          },
+          "read": true,
+          "snapshots": {
+            "supported": true,
+            "consistency": [
+              "point_in_time",
+              "enumeration"
+            ],
+            "pageSize": 200
+          },
+          "restore": {
+            "fields": "atomic_cas",
+            "recreate": "recreate_supported",
+            "conditionalWrite": "version_cas",
+            "retryFence": {
+              "fields": "version_cas",
+              "recreate": "instruction_marker"
+            },
+            "recreateIdentity": "original_id",
+            "uniqueEnforced": true,
+            "markerStore": "same_transaction_table",
+            "verifyAfterSeconds": 30
+          },
+          "fields": {
+            "calculated": [
+              "total"
+            ],
+            "excluded": [
+              "costPrice"
+            ],
+            "types": {
+              "price": {
+                "type": "decimal",
+                "scale": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "order",
+          "label": "Order",
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "capture": [
+            "full",
+            "id_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "none"
+          },
+          "versionKind": "none",
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "read": true,
+          "snapshots": {
+            "supported": true,
+            "consistency": [
+              "enumeration"
+            ],
+            "pageSize": 100
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "unsupported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            }
+          }
+        },
+        {
+          "name": "customer",
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "capture": [
+            "full",
+            "id_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "monotonic"
+          },
+          "versionKind": "timestamp",
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "recreate_supported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            },
+            "recreateIdentity": "none"
+          }
+        }
+      ],
+      "limits": {
+        "maxBatch": 200
+      }
+    }
+  },
+  "response": {
+    "success": true,
+    "data": {
+      "instanceId": "cin_test00000000000000000001",
+      "protocol": "2.0",
+      "manifestDigest": "sha256:e8ef1bbd13c5096a9222c8be7837eefcd463e51269d22d332fa582ccf13e3daa",
+      "policyRevision": 2,
+      "granted": {
+        "product": {
+          "capture": [
+            "full",
+            "after_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "counter"
+          },
+          "versionKind": "store_counter",
+          "read": true,
+          "snapshots": [
+            "point_in_time",
+            "enumeration"
+          ],
+          "reads": {
+            "byId": {
+              "consistency": "linearizable"
+            },
+            "marker": {
+              "consistency": "linearizable"
+            }
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "recreate_supported",
+            "conditionalWrite": "version_cas",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "instruction_marker"
+            },
+            "recreateIdentity": "original_id"
+          },
+          "assurance": {
+            "level": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "fence": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "version": "declared",
+            "reads": {
+              "byId": "declared",
+              "marker": "declared"
+            },
+            "capture": {
+              "full": "declared",
+              "after_only": "declared"
+            },
+            "snapshots": {
+              "point_in_time": "declared",
+              "enumeration": "declared"
+            }
+          }
+        },
+        "order": {
+          "capture": [
+            "full"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "none"
+          },
+          "versionKind": "none",
+          "read": true,
+          "snapshots": [
+            "enumeration"
+          ],
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "unsupported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            },
+            "recreateIdentity": "none"
+          },
+          "assurance": {
+            "level": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "fence": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "version": "declared",
+            "reads": {
+              "byId": "declared"
+            },
+            "capture": {
+              "full": "declared"
+            },
+            "snapshots": {
+              "enumeration": "declared"
+            }
+          }
+        },
+        "customer": {
+          "capture": [
+            "full"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "monotonic"
+          },
+          "versionKind": "timestamp",
+          "read": false,
+          "snapshots": [],
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "unsupported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            },
+            "recreateIdentity": "none"
+          },
+          "assurance": {
+            "level": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "fence": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "version": "declared",
+            "reads": {
+              "byId": "declared"
+            },
+            "capture": {
+              "full": "declared"
+            },
+            "snapshots": {}
+          }
+        }
+      },
+      "grantDigests": {
+        "product": "sha256:e4d1ccc9422a224a1a85334092dae05749d5feebb7517981503fe2ef658283ab",
+        "order": "sha256:386cd87aec2289dbf7e6474c9174bbec6d9910629f319641300d74d2b06c8f4a",
+        "customer": "sha256:0d2b6e57f01042d921c352aceb7ac7ffb79b3a65373724128b9b4861dab5dbac"
+      },
+      "downgrades": [
+        {
+          "resource": "product",
+          "capability": "restore.fields",
+          "declared": "atomic_cas",
+          "granted": "checked_write",
+          "reason": "POLICY_MAX_RESTORE_LEVEL"
+        },
+        {
+          "resource": "product",
+          "capability": "restore.retryFence.fields",
+          "declared": "version_cas",
+          "granted": "none",
+          "reason": "FENCE_REQUIRES_ATOMIC_LEVEL"
+        },
+        {
+          "resource": "order",
+          "capability": "capture",
+          "declared": [
+            "full",
+            "id_only"
+          ],
+          "granted": [
+            "full"
+          ],
+          "reason": "POLICY_CAPTURE_MODE"
+        },
+        {
+          "resource": "customer",
+          "capability": "capture",
+          "declared": [
+            "full",
+            "id_only"
+          ],
+          "granted": [
+            "full"
+          ],
+          "reason": "POLICY_CAPTURE_MODE"
+        },
+        {
+          "resource": "customer",
+          "capability": "restore.recreate",
+          "declared": "recreate_supported",
+          "granted": "unsupported",
+          "reason": "RECREATE_IDENTITY_UNVERIFIABLE"
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,322 @@
+{
+  "title": "Registration granted",
+  "description": "Bootstrap registration with a pending single_instance key. Every level, fence, version kind, read guarantee, capture mode and snapshot kind stays \"declared\" until conformance-tested (D13, D29, D32): until then no trusted record state exists, so no v2 restore can be planned. Once capture is tested but read guarantees are still declared, restores run but nothing can be verified, proved not applied or retried from a connector read, and writes the connector reports as applied end connector-reported (REPORTED_NOT_VERIFIED). The server block is illustrative of a fully implemented v2 server: server.features lists only the features a server implements at the time, and limits is optional (01 section 3).",
+  "validates": [
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/request/manifest",
+      "valid": true
+    },
+    {
+      "schema": "heartbeat.schema.json",
+      "pointer": "/heartbeat",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/response/data/granted/product",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/response/data/granted/order",
+      "valid": true
+    }
+  ],
+  "headers": {
+    "x-undo-protocol": "2.0",
+    "x-undo-instance": "register:6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10"
+  },
+  "request": {
+    "protocol": {
+      "supported": [
+        "2.0"
+      ]
+    },
+    "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+    "manifest": {
+      "manifestVersion": 1,
+      "connector": {
+        "id": "org.example.shopcart",
+        "version": "0.3.0",
+        "displayName": "Example shop",
+        "runtime": {
+          "language": "php",
+          "name": "undo-php",
+          "version": "0.1.0"
+        }
+      },
+      "stream": {
+        "allocation": "per_event"
+      },
+      "resources": [
+        {
+          "name": "product",
+          "label": "Product",
+          "labelField": "name",
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "capture": [
+            "full",
+            "after_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "counter"
+          },
+          "versionKind": "store_counter",
+          "reads": {
+            "byId": {
+              "consistency": "linearizable"
+            },
+            "marker": {
+              "consistency": "linearizable"
+            }
+          },
+          "read": true,
+          "snapshots": {
+            "supported": true,
+            "consistency": [
+              "point_in_time",
+              "enumeration"
+            ],
+            "pageSize": 200
+          },
+          "restore": {
+            "fields": "atomic_cas",
+            "recreate": "recreate_supported",
+            "conditionalWrite": "version_cas",
+            "retryFence": {
+              "fields": "version_cas",
+              "recreate": "instruction_marker"
+            },
+            "recreateIdentity": "original_id",
+            "uniqueEnforced": true,
+            "markerStore": "same_transaction_table",
+            "verifyAfterSeconds": 30
+          },
+          "fields": {
+            "calculated": [
+              "total"
+            ],
+            "excluded": [
+              "costPrice"
+            ],
+            "types": {
+              "price": {
+                "type": "decimal",
+                "scale": 2
+              }
+            }
+          }
+        },
+        {
+          "name": "order",
+          "label": "Order",
+          "operations": [
+            "CREATE",
+            "UPDATE",
+            "DELETE"
+          ],
+          "capture": [
+            "full",
+            "id_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "none"
+          },
+          "versionKind": "none",
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "read": true,
+          "snapshots": {
+            "supported": true,
+            "consistency": [
+              "enumeration"
+            ],
+            "pageSize": 100
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "unsupported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            }
+          }
+        }
+      ],
+      "limits": {
+        "maxBatch": 200
+      }
+    }
+  },
+  "response": {
+    "success": true,
+    "data": {
+      "instanceId": "cin_test00000000000000000001",
+      "protocol": "2.0",
+      "manifestDigest": "sha256:41a09771e9bbaa8966dba23b447c39bbf2ef78b2a489bf93e60f817cc92883dd",
+      "policyRevision": 1,
+      "granted": {
+        "product": {
+          "capture": [
+            "full",
+            "after_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "counter"
+          },
+          "versionKind": "store_counter",
+          "read": true,
+          "snapshots": [
+            "point_in_time",
+            "enumeration"
+          ],
+          "reads": {
+            "byId": {
+              "consistency": "linearizable"
+            },
+            "marker": {
+              "consistency": "linearizable"
+            }
+          },
+          "restore": {
+            "fields": "atomic_cas",
+            "recreate": "recreate_supported",
+            "conditionalWrite": "version_cas",
+            "retryFence": {
+              "fields": "version_cas",
+              "recreate": "instruction_marker"
+            },
+            "recreateIdentity": "original_id"
+          },
+          "assurance": {
+            "level": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "fence": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "version": "declared",
+            "reads": {
+              "byId": "declared",
+              "marker": "declared"
+            },
+            "capture": {
+              "full": "declared",
+              "after_only": "declared"
+            },
+            "snapshots": {
+              "point_in_time": "declared",
+              "enumeration": "declared"
+            }
+          }
+        },
+        "order": {
+          "capture": [
+            "full",
+            "id_only"
+          ],
+          "ordering": {
+            "stream": "sequence",
+            "record": "none"
+          },
+          "versionKind": "none",
+          "read": true,
+          "snapshots": [
+            "enumeration"
+          ],
+          "reads": {
+            "byId": {
+              "consistency": "eventual"
+            }
+          },
+          "restore": {
+            "fields": "checked_write",
+            "recreate": "unsupported",
+            "conditionalWrite": "none",
+            "retryFence": {
+              "fields": "none",
+              "recreate": "none"
+            },
+            "recreateIdentity": "none"
+          },
+          "assurance": {
+            "level": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "fence": {
+              "fields": "declared",
+              "recreate": "declared"
+            },
+            "version": "declared",
+            "reads": {
+              "byId": "declared"
+            },
+            "capture": {
+              "full": "declared",
+              "id_only": "declared"
+            },
+            "snapshots": {
+              "enumeration": "declared"
+            }
+          }
+        }
+      },
+      "grantDigests": {
+        "product": "sha256:be0bbfb1c7ce6e696c828d8dbf29a9e7783b30d3cd5f5f311362037c9110db11",
+        "order": "sha256:0bd34582a172553bfe5e54b32f05e606b838c00d861b60622848c62201a5e6bc"
+      },
+      "downgrades": [],
+      "credential": {
+        "mode": "single_instance",
+        "state": "bound"
+      },
+      "policy": {
+        "excludedFields": [
+          "customer.email"
+        ],
+        "heartbeatSeconds": 60,
+        "autoRetry": false,
+        "allowCrossInstance": false
+      },
+      "server": {
+        "features": [
+          "restore_groups",
+          "snapshots",
+          "indeterminate_results"
+        ],
+        "limits": {
+          "eventsPerBatch": 500,
+          "metadataBytes": 4096
+        }
+      }
+    }
+  },
+  "heartbeat": {
+    "manifestDigest": "sha256:41a09771e9bbaa8966dba23b447c39bbf2ef78b2a489bf93e60f817cc92883dd",
+    "status": "ok",
+    "queue": {
+      "pendingEvents": 0,
+      "oldestPendingSeconds": 0
+    },
+    "lastEventAt": "2026-12-29T10:00:04.000Z",
+    "errors": {
+      "NETWORK": 2
+    },
+    "codes": []
+  }
+}

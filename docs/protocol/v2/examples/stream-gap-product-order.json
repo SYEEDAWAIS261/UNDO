@@ -1,0 +1,240 @@
+{
+  "title": "Instance stream gap with two resources",
+  "description": "product uses a record counter; order has no record version. Sequence 102 is missing. The snapshot page digest uses snapshotId snp_test1. Rows show the snapshot both before M6 (provisional) and after its kind is conformance-tested (trusted); neither closes the stream range. A product snapshot repairs product state but cannot close the range, which may hold an order event (03 sections 2-4).",
+  "validates": [
+    {
+      "schema": "capture-event.schema.json",
+      "pointer": "/events",
+      "valid": true
+    },
+    {
+      "schema": "snapshot-start.schema.json",
+      "pointer": "/snapshotStart",
+      "valid": true
+    },
+    {
+      "schema": "snapshot-page.schema.json",
+      "pointer": "/snapshotPage",
+      "valid": true
+    },
+    {
+      "schema": "snapshot-page.schema.json#/$defs/pageAck",
+      "pointer": "/snapshotPageAck",
+      "valid": true
+    },
+    {
+      "schema": "stream-reconcile.schema.json",
+      "pointer": "/reconcile",
+      "valid": true
+    }
+  ],
+  "events": {
+    "events": [
+      {
+        "sourceEventId": "shop:evt:100",
+        "order": {
+          "sequence": "100",
+          "version": "5"
+        },
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "before": {
+          "price": "9.00"
+        },
+        "after": {
+          "price": "10.00"
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:101",
+        "order": {
+          "sequence": "101"
+        },
+        "resource": "order",
+        "resourceId": "o1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "before": {
+          "status": "new"
+        },
+        "after": {
+          "status": "paid"
+        },
+        "occurredAt": "2026-12-29T10:00:01.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:103",
+        "order": {
+          "sequence": "103"
+        },
+        "resource": "order",
+        "resourceId": "o1",
+        "operation": "UPDATE",
+        "capture": "after_only",
+        "after": {
+          "status": "packed"
+        },
+        "occurredAt": "2026-12-29T10:00:03.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:104",
+        "order": {
+          "sequence": "104",
+          "version": "2"
+        },
+        "resource": "product",
+        "resourceId": "p2",
+        "operation": "UPDATE",
+        "capture": "full",
+        "before": {
+          "price": "120.00"
+        },
+        "after": {
+          "price": "110.00"
+        },
+        "occurredAt": "2026-12-29T10:00:04.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:105",
+        "order": {
+          "sequence": "105",
+          "version": "6"
+        },
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "after_only",
+        "after": {
+          "price": "11.00"
+        },
+        "occurredAt": "2026-12-29T10:00:05.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:106",
+        "order": {
+          "sequence": "106"
+        },
+        "resource": "order",
+        "resourceId": "o1",
+        "operation": "UPDATE",
+        "capture": "after_only",
+        "after": {
+          "status": "sent"
+        },
+        "occurredAt": "2026-12-29T10:00:06.000Z",
+        "status": "COMMITTED"
+      }
+    ]
+  },
+  "snapshotStart": {
+    "resource": "product",
+    "consistency": "point_in_time",
+    "sourceAsOf": {
+      "sequence": "104"
+    },
+    "reason": "repair"
+  },
+  "snapshotPage": {
+    "cursorIn": null,
+    "cursorOut": "c1",
+    "records": [
+      {
+        "resourceId": "p1",
+        "state": {
+          "name": "Lamp",
+          "price": "10.00"
+        },
+        "order": {
+          "version": "5"
+        }
+      }
+    ],
+    "last": true
+  },
+  "snapshotPageAck": {
+    "seq": 1,
+    "pageDigest": "sha256:cfef00b08453567ab06bd7d5155429c7481301abbbc09e4752912b0708cc5d76",
+    "chainDigest": "sha256:d79df6046a508d099973c9f711936e5f4fc1032481a876202e04824b0226faee"
+  },
+  "reconcile": {
+    "ranges": [
+      {
+        "from": "102",
+        "to": "102",
+        "disposition": "not_events"
+      }
+    ]
+  },
+  "snapshotId": "snp_test1",
+  "assumption": "Rows not marked before M6 assume the capture modes and the point_in_time snapshot kind are conformance-tested (after M6). Before M6 every event here is event_provisional: deduplication, watermarks and stream ranges behave exactly as shown, but no trusted state is set and no before is derived (D32).",
+  "expected": [
+    {
+      "after": "seq 100 (product p1 v5)",
+      "stream": "contiguous 100",
+      "product_p1": "known at v5",
+      "order_o1": "-"
+    },
+    {
+      "after": "seq 101 (order o1)",
+      "stream": "contiguous 101",
+      "product_p1": "unchanged; no record gap",
+      "order_o1": "known"
+    },
+    {
+      "after": "seq 103 (order o1, after_only)",
+      "stream": "range {102} open; instance health stream_gap",
+      "product_p1": "unchanged; the range is an instance fact",
+      "order_o1": "before unknown: range {102} lies between o1 events 101 and 103 and order has no record version; after becomes known state"
+    },
+    {
+      "after": "seq 104 (product p2 v2)",
+      "stream": "range {102} open",
+      "product_p1": "-",
+      "order_o1": "-"
+    },
+    {
+      "after": "product snapshot completed (point_in_time, asOf 104), snapshot kind declared (before M6)",
+      "stream": "range {102} still open: no snapshot closes a stream range",
+      "product_p1": "baseline_provisional at v5: shown in history only; record knowledge unchanged; nothing is admitted (03 section 3.4)",
+      "order_o1": "unchanged"
+    },
+    {
+      "after": "the same snapshot with point_in_time conformance-tested (after M6)",
+      "stream": "range {102} still open: a product snapshot cannot close it",
+      "product_p1": "admitted as trusted baseline at v5: no p1 event with sequence above 104 was applied (03 section 3.3)",
+      "order_o1": "unchanged"
+    },
+    {
+      "after": "seq 105 (product p1 v6, after_only)",
+      "stream": "range {102} open",
+      "product_p1": "before derived: the counter proves v5 -> v6 for p1; stream ranges never affect counter derivation",
+      "order_o1": "-"
+    },
+    {
+      "after": "seq 106 (order o1, after_only)",
+      "stream": "range {102} open",
+      "product_p1": "-",
+      "order_o1": "before derived: no range lies between o1 events 103 and 106"
+    },
+    {
+      "after": "reconcile {102} not_events",
+      "stream": "refused with STREAM_VOID_UNSUPPORTED until per_event allocation is conformance-tested (D8); afterwards the range becomes voided",
+      "product_p1": "-",
+      "order_o1": "-"
+    },
+    {
+      "after": "24 h with the range still open",
+      "stream": "range {102} lost: permanent \"history may be incomplete\" marker",
+      "product_p1": "-",
+      "order_o1": "history before event 103 stays marked incomplete"
+    }
+  ]
+}

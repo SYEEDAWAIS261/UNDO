@@ -1,0 +1,232 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:restore-result",
+  "title": "Result of a write lease (protocol 2.0, proposed)",
+  "description": "Sent for a lease with mode write. Codes only: free text is never sent or stored (Phase 1 privacy rule). Everything in it is connector-reported evidence: the server checks the reported values against every visible obligation (a mismatch fails the step with VERIFICATION_FAILED), but a check against reported values is not independent proof of persisted state. The step becomes verified only with authoritative evidence from a conformance-tested read (04 sections 4 and 7.1, D29). See 04-restore-levels-instructions-verification.md.",
+  "type": "object",
+  "required": [
+    "leaseId",
+    "instructionDigest",
+    "attempt",
+    "result"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "leaseId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$"
+    },
+    "instructionDigest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "result": {
+      "type": "object",
+      "required": [
+        "status",
+        "recoveryId",
+        "resource",
+        "resourceId"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "status": {
+          "enum": [
+            "applied",
+            "conflict",
+            "failed",
+            "unsupported",
+            "indeterminate"
+          ],
+          "description": "Connector-reported. applied is evidence, not proof (D29). indeterminate: the write may have happened. The step becomes unresolved and is never retried without proof (rule R8)."
+        },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+        },
+        "recoveryId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "before": {
+          "$ref": "#/$defs/entries"
+        },
+        "after": {
+          "$ref": "#/$defs/entries"
+        },
+        "record": {
+          "type": "object"
+        },
+        "preRead": {
+          "$ref": "#/$defs/read"
+        },
+        "postRead": {
+          "$ref": "#/$defs/read",
+          "description": "A read after the write. It can prove the obligations only when its consistency is linearizable and the resource's read guarantee is conformance-tested."
+        },
+        "skippedFields": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "reason"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "reason": {
+                "enum": [
+                  "calculated",
+                  "not_stored"
+                ]
+              }
+            }
+          }
+        },
+        "redactedFields": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "type": "string",
+            "maxLength": 512
+          }
+        },
+        "privateChecks": {
+          "type": "array",
+          "maxItems": 1500,
+          "items": {
+            "type": "object",
+            "required": [
+              "field",
+              "check",
+              "ok"
+            ],
+            "additionalProperties": false,
+            "properties": {
+              "field": {
+                "type": "string",
+                "maxLength": 512
+              },
+              "check": {
+                "enum": [
+                  "equals_requested",
+                  "absent",
+                  "unchanged"
+                ]
+              },
+              "ok": {
+                "type": "boolean"
+              }
+            }
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "conflict",
+                  "failed",
+                  "unsupported",
+                  "indeterminate"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "code"
+            ]
+          }
+        }
+      ]
+    }
+  },
+  "$defs": {
+    "entry": {
+      "type": "object",
+      "required": [
+        "exists"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "value": {}
+      },
+      "if": {
+        "properties": {
+          "exists": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "value"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "value"
+          ]
+        }
+      }
+    },
+    "entries": {
+      "type": "object",
+      "maxProperties": 500,
+      "additionalProperties": {
+        "$ref": "#/$defs/entry"
+      }
+    },
+    "read": {
+      "type": "object",
+      "required": [
+        "at",
+        "consistency"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "consistency": {
+          "enum": [
+            "linearizable",
+            "bounded",
+            "eventual"
+          ]
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        }
+      }
+    }
+  }
+}

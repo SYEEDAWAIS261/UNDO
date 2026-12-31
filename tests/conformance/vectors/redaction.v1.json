@@ -1,0 +1,279 @@
+{
+  "suite": "redaction",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "v1 redaction: fields are removed, never masked. Prohibited names are removed whatever the settings say.",
+  "cases": [
+    {
+      "id": "prohibited:password",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "password"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:user_password",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "user_password"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:apiKey",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "apiKey"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:resetToken",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "resetToken"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:clientSecret",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "clientSecret"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:pin",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "pin"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:PIN",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "PIN"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:cvv2",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "cvv2"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:ssn",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "ssn"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:cardNumber",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "cardNumber"
+      },
+      "expect": true
+    },
+    {
+      "id": "prohibited:pinCode",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "pinCode"
+      },
+      "expect": false
+    },
+    {
+      "id": "prohibited:token_count",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "token_count"
+      },
+      "expect": false
+    },
+    {
+      "id": "prohibited:name",
+      "fn": "isProhibitedField",
+      "input": {
+        "name": "name"
+      },
+      "expect": false
+    },
+    {
+      "id": "prohibited-at-any-depth",
+      "fn": "redact+redactedPaths",
+      "input": {
+        "value": {
+          "user": {
+            "password": "x",
+            "apiKey": "k",
+            "name": "A",
+            "resetToken": "t",
+            "pin": "1"
+          }
+        },
+        "excluded": []
+      },
+      "expect": {
+        "value": {
+          "user": {
+            "name": "A"
+          }
+        },
+        "redacted": [
+          "user.password",
+          "user.apiKey",
+          "user.resetToken",
+          "user.pin"
+        ],
+        "redactedPaths": [
+          "user.password",
+          "user.apiKey",
+          "user.resetToken",
+          "user.pin"
+        ]
+      }
+    },
+    {
+      "id": "excluded-name-any-depth",
+      "fn": "redact+redactedPaths",
+      "input": {
+        "value": {
+          "email": "a@x",
+          "customer": {
+            "email": "b@x",
+            "id": 1
+          }
+        },
+        "excluded": [
+          "email"
+        ]
+      },
+      "expect": {
+        "value": {
+          "customer": {
+            "id": 1
+          }
+        },
+        "redacted": [
+          "email",
+          "customer.email"
+        ],
+        "redactedPaths": [
+          "email",
+          "customer.email"
+        ]
+      }
+    },
+    {
+      "id": "excluded-dotted-path-exact",
+      "fn": "redact+redactedPaths",
+      "input": {
+        "value": {
+          "email": "a@x",
+          "customer": {
+            "email": "b@x"
+          }
+        },
+        "excluded": [
+          "customer.email"
+        ]
+      },
+      "expect": {
+        "value": {
+          "email": "a@x",
+          "customer": {}
+        },
+        "redacted": [
+          "customer.email"
+        ],
+        "redactedPaths": [
+          "customer.email"
+        ]
+      }
+    },
+    {
+      "id": "arrays-indexes-normalized",
+      "fn": "redact+redactedPaths",
+      "input": {
+        "value": {
+          "items": [
+            {
+              "cost": 1,
+              "sku": "a"
+            },
+            {
+              "cost": 2,
+              "sku": "b"
+            }
+          ]
+        },
+        "excluded": [
+          "items.cost"
+        ]
+      },
+      "expect": {
+        "value": {
+          "items": [
+            {
+              "sku": "a"
+            },
+            {
+              "sku": "b"
+            }
+          ]
+        },
+        "redacted": [
+          "items[0].cost",
+          "items[1].cost"
+        ],
+        "redactedPaths": [
+          "items[].cost"
+        ]
+      }
+    },
+    {
+      "id": "field-incomplete-1",
+      "fn": "isFieldIncomplete",
+      "input": {
+        "field": "customer",
+        "redactedPaths": [
+          "customer.email"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "id": "field-incomplete-2",
+      "fn": "isFieldIncomplete",
+      "input": {
+        "field": "customer",
+        "redactedPaths": [
+          "customer[0].x"
+        ]
+      },
+      "expect": true
+    },
+    {
+      "id": "field-incomplete-3",
+      "fn": "isFieldIncomplete",
+      "input": {
+        "field": "cust",
+        "redactedPaths": [
+          "customer.email"
+        ]
+      },
+      "expect": false
+    }
+  ]
+}

@@ -1,0 +1,383 @@
+{
+  "suite": "paths",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "v1 event-field paths (isSafePath) and stored-path grammar (parsePath/isSafeSkipPath, normalizePath, isWithin, overlaps, removePaths, containsPath). \"repeat\" inputs mean the character repeated that many times.",
+  "cases": [
+    {
+      "id": "is-safe-path:price",
+      "fn": "isSafePath",
+      "input": {
+        "path": "price"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-safe-path:specs.ram",
+      "fn": "isSafePath",
+      "input": {
+        "path": "specs.ram"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-safe-path:a..b",
+      "fn": "isSafePath",
+      "input": {
+        "path": "a..b"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:(empty)",
+      "fn": "isSafePath",
+      "input": {
+        "path": ""
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:$set",
+      "fn": "isSafePath",
+      "input": {
+        "path": "$set"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:a.$b",
+      "fn": "isSafePath",
+      "input": {
+        "path": "a.$b"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:__proto__",
+      "fn": "isSafePath",
+      "input": {
+        "path": "__proto__"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:a.constructor",
+      "fn": "isSafePath",
+      "input": {
+        "path": "a.constructor"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-safe-path:images[0]",
+      "fn": "isSafePath",
+      "input": {
+        "path": "images[0]"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-safe-path:512-chars",
+      "fn": "isSafePath",
+      "input": {
+        "path": {
+          "repeat": "x",
+          "count": 512
+        }
+      },
+      "expect": true
+    },
+    {
+      "id": "is-safe-path:513-chars",
+      "fn": "isSafePath",
+      "input": {
+        "path": {
+          "repeat": "x",
+          "count": 513
+        }
+      },
+      "expect": false
+    },
+    {
+      "id": "skip-path:images[].secret",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "images[].secret"
+      },
+      "expect": {
+        "valid": true,
+        "normalized": "images[].secret"
+      }
+    },
+    {
+      "id": "skip-path:images[]",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "images[]"
+      },
+      "expect": {
+        "valid": true,
+        "normalized": "images[]"
+      }
+    },
+    {
+      "id": "skip-path:a[].b[].c",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "a[].b[].c"
+      },
+      "expect": {
+        "valid": true,
+        "normalized": "a[].b[].c"
+      }
+    },
+    {
+      "id": "skip-path:images[0].secret",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "images[0].secret"
+      },
+      "expect": {
+        "valid": false,
+        "normalized": "images[].secret"
+      }
+    },
+    {
+      "id": "skip-path:images.0.secret",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "images.0.secret"
+      },
+      "expect": {
+        "valid": true,
+        "normalized": "images[].secret"
+      }
+    },
+    {
+      "id": "skip-path:$x",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "$x"
+      },
+      "expect": {
+        "valid": false,
+        "normalized": null
+      }
+    },
+    {
+      "id": "skip-path:a.[]",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "a.[]"
+      },
+      "expect": {
+        "valid": false,
+        "normalized": null
+      }
+    },
+    {
+      "id": "skip-path:a[]b",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "a[]b"
+      },
+      "expect": {
+        "valid": false,
+        "normalized": null
+      }
+    },
+    {
+      "id": "skip-path:a.__proto__",
+      "fn": "isSafeSkipPath+normalizePath",
+      "input": {
+        "path": "a.__proto__"
+      },
+      "expect": {
+        "valid": false,
+        "normalized": null
+      }
+    },
+    {
+      "id": "is-within:specs.ram<specs",
+      "fn": "isWithin",
+      "input": {
+        "path": "specs.ram",
+        "parent": "specs"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-within:specs<specs",
+      "fn": "isWithin",
+      "input": {
+        "path": "specs",
+        "parent": "specs"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-within:specsx<specs",
+      "fn": "isWithin",
+      "input": {
+        "path": "specsx",
+        "parent": "specs"
+      },
+      "expect": false
+    },
+    {
+      "id": "is-within:images[].id<images",
+      "fn": "isWithin",
+      "input": {
+        "path": "images[].id",
+        "parent": "images"
+      },
+      "expect": true
+    },
+    {
+      "id": "is-within:images<images[].id",
+      "fn": "isWithin",
+      "input": {
+        "path": "images",
+        "parent": "images[].id"
+      },
+      "expect": false
+    },
+    {
+      "id": "overlaps:images~images[].id",
+      "fn": "overlaps",
+      "input": {
+        "a": "images",
+        "b": "images[].id"
+      },
+      "expect": true
+    },
+    {
+      "id": "overlaps:a.b~a.c",
+      "fn": "overlaps",
+      "input": {
+        "a": "a.b",
+        "b": "a.c"
+      },
+      "expect": false
+    },
+    {
+      "id": "remove-paths-1",
+      "fn": "removePaths",
+      "input": {
+        "value": {
+          "a": 1,
+          "images": [
+            {
+              "id": 1,
+              "secret": "x"
+            },
+            {
+              "id": 2
+            }
+          ]
+        },
+        "paths": [
+          "images[].secret"
+        ]
+      },
+      "expect": {
+        "value": {
+          "a": 1,
+          "images": [
+            {
+              "id": 1
+            },
+            {
+              "id": 2
+            }
+          ]
+        },
+        "matched": [
+          "images[].secret"
+        ]
+      }
+    },
+    {
+      "id": "remove-paths-2",
+      "fn": "removePaths",
+      "input": {
+        "value": {
+          "a": {
+            "b": {
+              "c": 1,
+              "d": 2
+            }
+          }
+        },
+        "paths": [
+          "a.b.c",
+          "a.zz"
+        ]
+      },
+      "expect": {
+        "value": {
+          "a": {
+            "b": {
+              "d": 2
+            }
+          }
+        },
+        "matched": [
+          "a.b.c"
+        ]
+      }
+    },
+    {
+      "id": "remove-paths-3",
+      "fn": "removePaths",
+      "input": {
+        "value": {
+          "list": [
+            1,
+            2
+          ]
+        },
+        "paths": [
+          "list.x"
+        ]
+      },
+      "expect": {
+        "value": {
+          "list": [
+            1,
+            2
+          ]
+        },
+        "matched": []
+      }
+    },
+    {
+      "id": "remove-paths-unsafe-throws",
+      "fn": "removePaths",
+      "input": {
+        "value": {
+          "a": 1
+        },
+        "paths": [
+          "$bad"
+        ]
+      },
+      "expectError": "ERROR",
+      "note": "v1 throws a plain Error; callers must reject unsafe paths first"
+    },
+    {
+      "id": "contains-path",
+      "fn": "containsPath",
+      "input": {
+        "value": {
+          "a": {
+            "b": 1
+          }
+        },
+        "path": "a.b"
+      },
+      "expect": true
+    }
+  ]
+}

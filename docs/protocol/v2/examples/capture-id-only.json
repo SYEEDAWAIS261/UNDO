@@ -1,0 +1,36 @@
+{
+  "title": "ID-only capture",
+  "description": "No content. changedFields is an untrusted hint shown only. The record cannot be restored until a read fills it.",
+  "validates": [
+    {
+      "schema": "capture-event.schema.json",
+      "pointer": "/request",
+      "valid": true
+    }
+  ],
+  "request": {
+    "events": [
+      {
+        "sourceEventId": "shop:evt:000918250",
+        "order": {
+          "sequence": "104"
+        },
+        "resource": "order",
+        "resourceId": "o55",
+        "operation": "UPDATE",
+        "capture": "id_only",
+        "changedFields": [
+          "status"
+        ],
+        "occurredAt": "2026-12-29T10:00:04.000Z",
+        "status": "COMMITTED"
+      }
+    ]
+  },
+  "server": {
+    "content": "none",
+    "recordValueEvidence": false,
+    "effect": "the watermark advances; trusted knowledge of o55 becomes unknown because a change happened above its trusted key; no value is set in trusted or provisional state, whether the event is tested or provisional (02 section 2.1)",
+    "followUp": "read instruction queued because the manifest declares read: true; its result is trusted only with a conformance-tested read guarantee"
+  }
+}

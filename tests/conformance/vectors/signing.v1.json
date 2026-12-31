@@ -1,0 +1,184 @@
+{
+  "suite": "signing",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "HMAC-SHA256 request, webhook and webhook-response signatures of protocol v1, computed with the real v1 functions. Test secrets only.",
+  "secrets": {
+    "SECRET": "undo_sk_test_0123456789abcdefghijklmnopqrstuv",
+    "WHSEC": "undo_whsec_test_0123456789abcdef"
+  },
+  "cases": [
+    {
+      "id": "sha256-empty-body",
+      "fn": "sha256Hex",
+      "input": {
+        "data": ""
+      },
+      "expect": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    },
+    {
+      "id": "request-post-json",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v1/events",
+        "timestamp": 1767000000,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "body": "{\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"UPDATE\",\"before\":{\"price\":10},\"after\":{\"price\":12}}"
+      },
+      "bodySha256": "b3676a30dfb63e773e4a7594ee94c895f5a0a9d1699182fb5fcfb6103ed8da4f",
+      "expect": "v1=9655753930f1be15f07c0d8f55212f09896fc1db98f011f1cbe56aeeeb8cca20"
+    },
+    {
+      "id": "request-get-lowercase-method-query-empty-body",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "get",
+        "path": "/api/v1/events?resource=product&limit=2",
+        "timestamp": 1767000000,
+        "nonce": "n-0123456789abcdef",
+        "body": ""
+      },
+      "bodySha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "expect": "v1=85564ef19f92399a37ed7ed416b646ede19279bb263ad01b582d979dac0852db"
+    },
+    {
+      "id": "request-utf8-body",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v1/events",
+        "timestamp": 1767000001,
+        "nonce": "abcdefabcdefabcd",
+        "body": "{\"name\":\"Café ☕\"}"
+      },
+      "bodySha256": "162a6fcbc2eb9262b5d22353d94e88b821c67d2588ef244d8319f8cbe144d9df",
+      "expect": "v1=689b6f7f3c070f09a9389c45de5a50a1dba453b5f5f66caea48a5f6c3a4fe311"
+    },
+    {
+      "id": "tamper-path",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v1/events/batch",
+        "timestamp": 1767000000,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "body": "{\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"UPDATE\",\"before\":{\"price\":10},\"after\":{\"price\":12}}"
+      },
+      "bodySha256": "b3676a30dfb63e773e4a7594ee94c895f5a0a9d1699182fb5fcfb6103ed8da4f",
+      "expect": "v1=0ca76e912ebe0520e7bd8c146b5878fca8d7ab24e8b3f355601a58ae76864892"
+    },
+    {
+      "id": "tamper-timestamp",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v1/events",
+        "timestamp": 1767000002,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "body": "{\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"UPDATE\",\"before\":{\"price\":10},\"after\":{\"price\":12}}"
+      },
+      "bodySha256": "b3676a30dfb63e773e4a7594ee94c895f5a0a9d1699182fb5fcfb6103ed8da4f",
+      "expect": "v1=4066f34a6c6f706cd7746bae2f78af12368b1502c82e45c61a4d09a2fec1078a"
+    },
+    {
+      "id": "tamper-body-extra-space",
+      "fn": "signRequest",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v1/events",
+        "timestamp": 1767000000,
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "body": "{\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"UPDATE\",\"before\":{\"price\":10},\"after\":{\"price\":12}} "
+      },
+      "bodySha256": "bea57633dd942ba0643c36fcda32db124e708623037080f6f2015fa6426d51b7",
+      "expect": "v1=461e2c26ea9c1edddda68ad02c80518ead25673148faa86b28ac73061abf28f5"
+    },
+    {
+      "id": "webhook",
+      "fn": "signWebhook",
+      "input": {
+        "secretRef": "WHSEC",
+        "deliveryId": "dlv_test1",
+        "timestamp": "1767000000",
+        "body": "{\"type\":\"restore.requested\",\"deliveryId\":\"dlv_test1\",\"projectId\":\"prj_test1\",\"createdAt\":\"2026-12-29T00:00:00.000Z\"}"
+      },
+      "expect": "v1=36107adabd2798b7a77fc2102b44eee46ad2ca79473ca9f99b663ab9484156d4"
+    },
+    {
+      "id": "webhook-response",
+      "fn": "signWebhookResponse",
+      "input": {
+        "secretRef": "WHSEC",
+        "deliveryId": "dlv_test1",
+        "timestamp": "1767000005",
+        "body": "{\"status\":\"applied\",\"recoveryId\":\"rec_test1\"}"
+      },
+      "expect": "v1=bf156ace7926e8d4f04ce037ec2172d50453342f34ad032b6c2571302b87edee"
+    },
+    {
+      "id": "webhook-signature-is-not-a-response-signature",
+      "fn": "verifyWebhookResponse",
+      "input": {
+        "secretRef": "WHSEC",
+        "deliveryId": "dlv_test1",
+        "timestamp": "1767000005",
+        "body": "{\"status\":\"applied\",\"recoveryId\":\"rec_test1\"}",
+        "signature": "v1=e4284c265a1ebe569f4d2f7d4ccc289036bc5fe2abf6ef8d2107dd2b0ea84501"
+      },
+      "expect": false
+    },
+    {
+      "id": "timestamp-fresh-1",
+      "fn": "isTimestampFresh",
+      "input": {
+        "timestamp": "1767000000",
+        "now": 1767000300
+      },
+      "expect": true
+    },
+    {
+      "id": "timestamp-fresh-2",
+      "fn": "isTimestampFresh",
+      "input": {
+        "timestamp": "1767000000",
+        "now": 1767000301
+      },
+      "expect": false
+    },
+    {
+      "id": "timestamp-fresh-3",
+      "fn": "isTimestampFresh",
+      "input": {
+        "timestamp": "1767000300",
+        "now": 1767000000
+      },
+      "expect": true
+    },
+    {
+      "id": "timestamp-fresh-4",
+      "fn": "isTimestampFresh",
+      "input": {
+        "timestamp": "1767000000x",
+        "now": 1767000000
+      },
+      "expect": false
+    },
+    {
+      "id": "timestamp-fresh-5",
+      "fn": "isTimestampFresh",
+      "input": {
+        "timestamp": "",
+        "now": 1767000000
+      },
+      "expect": false
+    }
+  ]
+}

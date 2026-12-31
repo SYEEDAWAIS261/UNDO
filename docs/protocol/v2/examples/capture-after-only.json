@@ -1,0 +1,84 @@
+{
+  "title": "After-only capture",
+  "description": "after is the full stored record, never a patch. before is derived only when the event is tested, the record is known and the record counter is exactly the next value (02 section 5). Shown before and after the capture mode is conformance-tested.",
+  "validates": [
+    {
+      "schema": "capture-event.schema.json",
+      "pointer": "/request",
+      "valid": true
+    }
+  ],
+  "request": {
+    "events": [
+      {
+        "sourceEventId": "shop:evt:000918240",
+        "order": {
+          "sequence": "102",
+          "version": "8"
+        },
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "after_only",
+        "after": {
+          "name": "Lamp",
+          "price": "15.00"
+        },
+        "occurredAt": "2026-12-29T10:00:02.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:000918241",
+        "order": {
+          "sequence": "103",
+          "version": "10"
+        },
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "after_only",
+        "after": {
+          "name": "Lamp",
+          "price": "16.00"
+        },
+        "occurredAt": "2026-12-29T10:00:03.000Z",
+        "status": "COMMITTED"
+      }
+    ]
+  },
+  "server": {
+    "classificationBeforeM6": [
+      {
+        "sourceEventId": "shop:evt:000918240",
+        "result": "applied (watermark v8)",
+        "provenance": "event_provisional",
+        "before": "unknown: never derived from or across untested capture",
+        "recordKnowledge": "provisional"
+      },
+      {
+        "sourceEventId": "shop:evt:000918241",
+        "result": "applied (watermark v10)",
+        "provenance": "event_provisional",
+        "before": "unknown",
+        "recordKnowledge": "gapped (version 9 missing)"
+      }
+    ],
+    "classificationAfterM6": [
+      {
+        "sourceEventId": "shop:evt:000918240",
+        "result": "applied",
+        "provenance": "tested",
+        "before": "derived from trusted state at version 7",
+        "recordKnowledge": "known"
+      },
+      {
+        "sourceEventId": "shop:evt:000918241",
+        "result": "applied",
+        "provenance": "tested",
+        "before": "unknown (version 9 missing)",
+        "recordKnowledge": "gapped"
+      }
+    ],
+    "note": "classificationAfterM6 assumes trusted state at v7 (for example from capture-full.json after M6) and after_only conformance-tested at ingest."
+  }
+}

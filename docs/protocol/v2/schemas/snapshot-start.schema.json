@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:snapshot-start",
+  "title": "POST /api/v2/snapshots body (protocol 2.0, proposed)",
+  "description": "Starts a resumable snapshot of one resource. The server records the stream position and time at start. See 03-baselines-snapshots-stream-reconciliation.md.",
+  "type": "object",
+  "required": ["resource", "consistency", "reason"],
+  "additionalProperties": false,
+  "properties": {
+    "resource": { "type": "string", "minLength": 1, "maxLength": 100 },
+    "consistency": { "enum": ["point_in_time", "enumeration"], "description": "point_in_time: every record read at one consistent moment (sourceAsOf). enumeration: each record read at its own moment, with no guarantee across records." },
+    "sourceAsOf": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sequence"],
+      "properties": { "sequence": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$", "description": "Stream position the consistent read reflects." } }
+    },
+    "reason": { "enum": ["initial", "resync", "repair"] }
+  },
+  "if": { "properties": { "consistency": { "const": "point_in_time" } } },
+  "then": { "required": ["sourceAsOf"] },
+  "else": { "not": { "required": ["sourceAsOf"] } }
+}

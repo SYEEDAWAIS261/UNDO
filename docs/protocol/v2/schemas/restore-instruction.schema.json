@@ -1,0 +1,528 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:restore-instruction",
+  "title": "Restore instruction sent to a v2 connector (protocol 2.0, proposed)",
+  "description": "One step of a restore group. A verify is a lease of the same instruction with lease.mode verify, so the instruction digest stays the same across write attempts and verifies. The legacy instance keeps the v1 instruction unchanged. See 04-restore-levels-instructions-verification.md.",
+  "type": "object",
+  "required": [
+    "protocol",
+    "instructionId",
+    "digest",
+    "recoveryId",
+    "projectId",
+    "instanceId",
+    "group",
+    "resource",
+    "resourceId",
+    "kind",
+    "retryFence",
+    "obligations",
+    "privatePaths",
+    "approvalId",
+    "policyRevision",
+    "grantDigest",
+    "lease",
+    "deadline",
+    "accepts"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "const": "2.0"
+    },
+    "instructionId": {
+      "type": "string",
+      "pattern": "^rin_[a-z0-9]{24}$"
+    },
+    "digest": {
+      "$ref": "#/$defs/digest"
+    },
+    "recoveryId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "projectId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "instanceId": {
+      "type": "string",
+      "pattern": "^cin_[a-z0-9]{24}$"
+    },
+    "group": {
+      "type": "object",
+      "required": [
+        "groupId",
+        "step",
+        "dependsOn"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "groupId": {
+          "type": "string",
+          "pattern": "^rgp_[a-z0-9]{24}$"
+        },
+        "step": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 500
+        },
+        "dependsOn": {
+          "type": "array",
+          "uniqueItems": true,
+          "maxItems": 499,
+          "items": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 500
+          }
+        }
+      }
+    },
+    "resource": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 100
+    },
+    "resourceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
+    "kind": {
+      "enum": [
+        "fields",
+        "recreate",
+        "read"
+      ]
+    },
+    "level": {
+      "enum": [
+        "checked_write",
+        "atomic_cas",
+        "recreate_supported"
+      ],
+      "description": "Fixed at approval. legacy_unverified never appears in a v2 instruction."
+    },
+    "retryFence": {
+      "enum": [
+        "none",
+        "version_cas",
+        "instruction_marker",
+        "platform_idempotency"
+      ],
+      "description": "Fixed at approval. value_cas and original-id uniqueness are never fences."
+    },
+    "fenceToken": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "The token every attempt of this instruction must reuse (rule R8.3).",
+      "properties": {
+        "versionPre": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,19})$"
+        },
+        "markerId": {
+          "type": "string",
+          "pattern": "^rin_[a-z0-9]{24}$",
+          "description": "Always equal to instructionId."
+        },
+        "idempotencyKey": {
+          "type": "string",
+          "pattern": "^undo-[A-Za-z0-9_-]{1,64}-rin_[a-z0-9]{24}$"
+        }
+      }
+    },
+    "recreateKey": {
+      "type": "string",
+      "pattern": "^rin_[a-z0-9]{24}$",
+      "description": "Present when the resource declares recreateIdentity recreate_key. Evidence only, never a fence."
+    },
+    "changes": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "required": [
+          "field",
+          "action",
+          "expected"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "field": {
+            "$ref": "#/$defs/eventField"
+          },
+          "action": {
+            "enum": [
+              "set",
+              "unset"
+            ]
+          },
+          "value": {},
+          "expected": {
+            "$ref": "#/$defs/entry"
+          }
+        },
+        "if": {
+          "properties": {
+            "action": {
+              "const": "set"
+            }
+          }
+        },
+        "then": {
+          "required": [
+            "value"
+          ]
+        },
+        "else": {
+          "not": {
+            "required": [
+              "value"
+            ]
+          }
+        }
+      }
+    },
+    "record": {
+      "type": "object"
+    },
+    "obligations": {
+      "type": "array",
+      "maxItems": 1500,
+      "items": {
+        "type": "object",
+        "required": [
+          "check",
+          "field",
+          "location"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "check": {
+            "enum": [
+              "equals_requested",
+              "absent",
+              "unchanged"
+            ]
+          },
+          "field": {
+            "type": "string",
+            "maxLength": 512
+          },
+          "location": {
+            "type": "string",
+            "maxLength": 512
+          }
+        }
+      },
+      "description": "Computed by the server with the shared algorithm. The server recomputes them when the result arrives."
+    },
+    "privatePaths": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "string",
+        "maxLength": 512
+      }
+    },
+    "approvalId": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_-]{1,64}$"
+    },
+    "policyRevision": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "grantDigest": {
+      "$ref": "#/$defs/digest"
+    },
+    "requestedBy": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "approvedBy": {
+      "type": "string",
+      "maxLength": 200
+    },
+    "reason": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "maxLength": 500
+    },
+    "lease": {
+      "type": "object",
+      "required": [
+        "leaseId",
+        "expiresAt",
+        "attempt",
+        "mode"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "leaseId": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{16,64}$"
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "attempt": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Write attempt number. A verify lease carries the number of the attempt it checks."
+        },
+        "mode": {
+          "enum": [
+            "write",
+            "verify"
+          ],
+          "description": "verify: read only. The connector must not write."
+        }
+      }
+    },
+    "deadline": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "accepts": {
+      "type": "object",
+      "required": [
+        "skippedFields",
+        "privateChecks",
+        "indeterminate"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "skippedFields": {
+          "const": true
+        },
+        "privateChecks": {
+          "const": true
+        },
+        "indeterminate": {
+          "const": true
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "fields"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "changes",
+          "level"
+        ],
+        "not": {
+          "required": [
+            "record"
+          ]
+        },
+        "properties": {
+          "level": {
+            "enum": [
+              "checked_write",
+              "atomic_cas"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "recreate"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "record",
+          "level"
+        ],
+        "not": {
+          "required": [
+            "changes"
+          ]
+        },
+        "properties": {
+          "level": {
+            "const": "recreate_supported"
+          },
+          "retryFence": {
+            "enum": [
+              "none",
+              "instruction_marker",
+              "platform_idempotency"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "kind": {
+            "const": "read"
+          }
+        }
+      },
+      "then": {
+        "allOf": [
+          {
+            "not": {
+              "required": [
+                "changes"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "record"
+              ]
+            }
+          },
+          {
+            "not": {
+              "required": [
+                "level"
+              ]
+            }
+          }
+        ],
+        "properties": {
+          "retryFence": {
+            "const": "none"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "retryFence": {
+            "const": "version_cas"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fenceToken",
+          "level"
+        ],
+        "properties": {
+          "kind": {
+            "const": "fields"
+          },
+          "level": {
+            "const": "atomic_cas"
+          },
+          "fenceToken": {
+            "required": [
+              "versionPre"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "retryFence": {
+            "const": "instruction_marker"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fenceToken"
+        ],
+        "properties": {
+          "fenceToken": {
+            "required": [
+              "markerId"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "retryFence": {
+            "const": "platform_idempotency"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "fenceToken"
+        ],
+        "properties": {
+          "fenceToken": {
+            "required": [
+              "idempotencyKey"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "digest": {
+      "type": "string",
+      "pattern": "^sha256:[0-9a-f]{64}$"
+    },
+    "eventField": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?!(?:.*\\.)?(?:__proto__|constructor|prototype)(?:\\.|$))(?!(?:.*\\.)?[0-9]+(?:\\.|$))[^.$][^.]*(?:\\.[^.$][^.]*)*$"
+    },
+    "entry": {
+      "type": "object",
+      "required": [
+        "exists"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "exists": {
+          "type": "boolean"
+        },
+        "value": {}
+      },
+      "if": {
+        "properties": {
+          "exists": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "value"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "value"
+          ]
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,525 @@
+{
+  "title": "Verify evidence and the server decision",
+  "description": "Each entry names its own instruction (kind, level, fence, digest) and pairs a verify-result payload with the decision of the rules in 04 section 7. \"vector\" names the matching case in tests/conformance/vectors/verification-rules.v2.proposed.json. Every read-derived conclusion needs a conformance-tested read guarantee (D29). acknowledgementAfterDivergence shows D30; acknowledgementLapse shows R10a (D33). The order-resource instructions use orderGrantForInstructions: tested capture, so trusted state exists to plan from, with read guarantees still declared.",
+  "validates": [
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/0/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/1/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/2/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/3/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/4/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/5/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/6/evidence",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/outcomes/7/evidence",
+      "valid": true
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/acknowledgementAfterDivergence/withoutAcknowledgement",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/orderGrantForInstructions",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/invoiceGrantForInstructions",
+      "valid": true
+    }
+  ],
+  "orderGrantForInstructions": {
+    "capture": [
+      "full",
+      "id_only"
+    ],
+    "ordering": {
+      "stream": "sequence",
+      "record": "none"
+    },
+    "versionKind": "none",
+    "read": true,
+    "snapshots": [
+      "enumeration"
+    ],
+    "reads": {
+      "byId": {
+        "consistency": "eventual"
+      }
+    },
+    "restore": {
+      "fields": "checked_write",
+      "recreate": "unsupported",
+      "conditionalWrite": "none",
+      "retryFence": {
+        "fields": "none",
+        "recreate": "none"
+      },
+      "recreateIdentity": "none"
+    },
+    "assurance": {
+      "level": {
+        "fields": "declared",
+        "recreate": "declared"
+      },
+      "fence": {
+        "fields": "declared",
+        "recreate": "declared"
+      },
+      "version": "declared",
+      "reads": {
+        "byId": "declared"
+      },
+      "capture": {
+        "full": "conformance_tested",
+        "id_only": "conformance_tested"
+      },
+      "snapshots": {
+        "enumeration": "declared"
+      }
+    }
+  },
+  "invoiceGrantForInstructions": {
+    "capture": [
+      "full"
+    ],
+    "ordering": {
+      "stream": "sequence",
+      "record": "none"
+    },
+    "versionKind": "none",
+    "read": true,
+    "snapshots": [],
+    "reads": {
+      "byId": {
+        "consistency": "linearizable"
+      }
+    },
+    "restore": {
+      "fields": "checked_write",
+      "recreate": "unsupported",
+      "conditionalWrite": "none",
+      "retryFence": {
+        "fields": "platform_idempotency",
+        "recreate": "none"
+      },
+      "recreateIdentity": "none",
+      "platformIdempotency": {
+        "keyScope": "account",
+        "keyMaxLength": 255,
+        "mismatchBehavior": "reject",
+        "retentionSeconds": 86400,
+        "notAfter": {
+          "enforced": true,
+          "clockSkewSeconds": 60,
+          "maxProcessingSeconds": 120
+        },
+        "concurrentRequests": "reject_while_in_flight",
+        "keyStatusLookup": {
+          "available": true,
+          "consistency": "linearizable"
+        }
+      }
+    },
+    "assurance": {
+      "level": {
+        "fields": "conformance_tested",
+        "recreate": "conformance_tested"
+      },
+      "fence": {
+        "fields": "conformance_tested",
+        "recreate": "conformance_tested"
+      },
+      "version": "conformance_tested",
+      "reads": {
+        "byId": "conformance_tested",
+        "keyStatusLookup": "conformance_tested"
+      },
+      "capture": {
+        "full": "conformance_tested"
+      },
+      "snapshots": {}
+    }
+  },
+  "outcomes": [
+    {
+      "vector": "fields-linearizable-target-verified",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000001",
+        "kind": "fields",
+        "level": "atomic_cas",
+        "retryFence": "version_cas",
+        "digest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "price": {
+                "exists": true,
+                "value": "10.00"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "vector": "fields-eventual-target-inconclusive",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000002",
+        "kind": "fields",
+        "level": "checked_write",
+        "retryFence": "none",
+        "digest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "eventual",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "status": {
+                "exists": true,
+                "value": "paid"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "vector": "fields-no-fence-linearizable-expected-inconclusive",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000002",
+        "kind": "fields",
+        "level": "checked_write",
+        "retryFence": "none",
+        "digest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "status": {
+                "exists": true,
+                "value": "cancelled"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "vector": "fields-platform-idempotency-eventual-not-found-inconclusive",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000003",
+        "kind": "fields",
+        "level": "checked_write",
+        "retryFence": "platform_idempotency",
+        "digest": "sha256:fcc76faa6812fee9d0978cf862550d2820ace35ba3304a82ad7ca87bf6ba5d38"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:fcc76faa6812fee9d0978cf862550d2820ace35ba3304a82ad7ca87bf6ba5d38",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "platform_key",
+            "method": "keyStatus",
+            "consistency": "eventual",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": false
+          },
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "price": {
+                "exists": true,
+                "value": "12.00"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "vector": "recreate-marker-present-record-deleted-diverged",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000004",
+        "kind": "recreate",
+        "level": "recreate_supported",
+        "retryFence": "instruction_marker",
+        "digest": "sha256:3e05603deac3f5a49e417ebfc954237485642777aa704ea35b7009508e3122ed"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:3e05603deac3f5a49e417ebfc954237485642777aa704ea35b7009508e3122ed",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "marker",
+            "method": "markerLookup",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true
+          },
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": false
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "diverged",
+        "step": "conflict",
+        "code": "RECONCILE_DIVERGED"
+      }
+    },
+    {
+      "vector": "recreate-search-miss-inconclusive",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000004",
+        "kind": "recreate",
+        "level": "recreate_supported",
+        "retryFence": "instruction_marker",
+        "digest": "sha256:3e05603deac3f5a49e417ebfc954237485642777aa704ea35b7009508e3122ed"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:3e05603deac3f5a49e417ebfc954237485642777aa704ea35b7009508e3122ed",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "marker",
+            "method": "markerLookup",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": false
+          },
+          {
+            "source": "record",
+            "method": "byRecreateKey",
+            "consistency": "eventual",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": false
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "vector": "declared-read-linearizable-target-inconclusive",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000002",
+        "kind": "fields",
+        "level": "checked_write",
+        "retryFence": "none",
+        "digest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "status": {
+                "exists": true,
+                "value": "paid"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "vector": "reported-applied-untested-read-target-verifying",
+      "instruction": {
+        "instructionId": "rin_test00000000000000000002",
+        "kind": "fields",
+        "level": "checked_write",
+        "retryFence": "none",
+        "digest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27"
+      },
+      "evidence": {
+        "leaseId": "lease_test_000000000002",
+        "instructionDigest": "sha256:eb3d612dacf02d2f6833eed14de6d671220b322e98320d40c6d03481ddf50c27",
+        "attempt": 1,
+        "reads": [
+          {
+            "source": "record",
+            "method": "byId",
+            "consistency": "linearizable",
+            "at": "2026-12-29T10:01:10.000Z",
+            "found": true,
+            "entries": {
+              "status": {
+                "exists": true,
+                "value": "paid"
+              }
+            }
+          }
+        ]
+      },
+      "decision": {
+        "outcome": "inconclusive",
+        "step": "verifying"
+      }
+    }
+  ],
+  "acknowledgementAfterDivergence": {
+    "situation": "step 1 of group rgp_test00000000000000000004 ended conflict with code RECONCILE_DIVERGED on order o1; a requester asks for a new restore of o1",
+    "rule": "R10 and D30: a delayed earlier write may still take effect, so the new restore needs an explicit, audited acknowledgement",
+    "withoutAcknowledgement": {
+      "success": false,
+      "error": {
+        "code": "ACKNOWLEDGEMENT_REQUIRED",
+        "message": "An earlier restore of this record may still take effect. Confirm to continue",
+        "requestId": "req_test1"
+      }
+    },
+    "withAcknowledgement": {
+      "accepted": true,
+      "audit": {
+        "event": "restore.acknowledged_earlier_attempt",
+        "earlierStep": {
+          "groupId": "rgp_test00000000000000000004",
+          "step": 1,
+          "code": "RECONCILE_DIVERGED"
+        }
+      }
+    }
+  },
+  "acknowledgementLapse": {
+    "rule": "R10a and D33: the earlier step keeps its historical status; the acknowledgement requirement lapses only when all three conditions hold and the lapse is audited",
+    "earlierStep": {
+      "groupId": "rgp_test00000000000000000005",
+      "step": 1,
+      "status": "outcome_unknown",
+      "code": "REPORTED_NOT_VERIFIED",
+      "retryFence": "version_cas",
+      "versionPre": "41"
+    },
+    "lapseCheck": {
+      "leaseMode": "verify",
+      "note": "read-only verify lease of the earlier instruction, allowed on a terminal step for this check only"
+    },
+    "conditions": {
+      "cannotExecute": "conformance-tested version_cas fence and a conformance-tested linearizable read showing version 43, past versionPre 41: no attempt of the instruction can commit any more",
+      "currentStateAuthoritative": "the same conformance-tested linearizable read establishes the record state at version 43 as trusted state",
+      "recorded": {
+        "event": "restore.acknowledgement_lapsed",
+        "earlierStep": {
+          "groupId": "rgp_test00000000000000000005",
+          "step": 1
+        },
+        "evidence": {
+          "readAt": "2026-12-29T11:00:00.000Z",
+          "version": "43",
+          "versionPre": "41"
+        },
+        "startedBy": "approver"
+      }
+    },
+    "earlierStepAfterLapse": {
+      "status": "outcome_unknown",
+      "code": "REPORTED_NOT_VERIFIED",
+      "note": "unchanged: historical outcome"
+    },
+    "notSufficient": [
+      "a later successful restore of the record",
+      "a new snapshot",
+      "a tested event",
+      "the connector reporting success",
+      "fence none or a declared-only fence: the requirement does not lapse"
+    ]
+  }
+}

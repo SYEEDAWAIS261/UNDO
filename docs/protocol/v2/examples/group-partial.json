@@ -1,0 +1,182 @@
+{
+  "title": "Restore groups with partial outcomes",
+  "description": "Group 1: one instance, step 2 conflicts and step 3, which depends on it, is skipped. Group 2 (groups[1] while running, groups[2] after its deadline): cross-instance (policy opt-in), instance A offline after leasing step 1: step 1 unresolved, step 2 waits, independent step 3 on instance B verified. No automatic rollback.",
+  "validates": [
+    {
+      "schema": "restore-group.schema.json",
+      "pointer": "/groups/0",
+      "valid": true
+    },
+    {
+      "schema": "restore-group.schema.json",
+      "pointer": "/groups/1",
+      "valid": true
+    },
+    {
+      "schema": "restore-group.schema.json",
+      "pointer": "/groups/2",
+      "valid": true
+    }
+  ],
+  "groups": [
+    {
+      "groupId": "rgp_test00000000000000000002",
+      "failurePolicy": "continue_independent",
+      "crossInstance": false,
+      "status": "partially_completed",
+      "steps": [
+        {
+          "step": 1,
+          "instanceId": "cin_test00000000000000000001",
+          "instructionDigest": "sha256:18e83220e3504ac837f8ae4275d952ef9c795e37d0b89f89ac7d8fca6d065a0f",
+          "dependsOn": [],
+          "status": "verified",
+          "attempt": 1
+        },
+        {
+          "step": 2,
+          "instanceId": "cin_test00000000000000000001",
+          "instructionDigest": "sha256:35cfd3b87d9ad447f386d2c2980385fc6d8e0ae9ab5c2c5e40e1c0a88976af90",
+          "dependsOn": [],
+          "status": "conflict",
+          "attempt": 1,
+          "code": "LIVE_VALUE_CHANGED"
+        },
+        {
+          "step": 3,
+          "instanceId": "cin_test00000000000000000001",
+          "instructionDigest": "sha256:0b0b68048d18e4465c135a69109d71045567837b9bde0d4452eb652a2690a630",
+          "dependsOn": [
+            2
+          ],
+          "status": "skipped_dependency",
+          "blockedBy": [
+            2
+          ]
+        }
+      ],
+      "summary": {
+        "verified": 1,
+        "reportedNotVerified": 0,
+        "conflict": 1,
+        "failed": 0,
+        "outcomeUnknown": 0,
+        "skipped": 1,
+        "cancelled": 0,
+        "open": 0
+      },
+      "resolution": {
+        "state": "settled",
+        "outcome": "partially_completed",
+        "settledAt": "2026-12-29T10:10:00.000Z"
+      },
+      "digest": "sha256:d9468c1b672bd7fd7747e7e87fe141bdb2877961427040457773f4e1f4d9de3c"
+    },
+    {
+      "groupId": "rgp_test00000000000000000003",
+      "failurePolicy": "continue_independent",
+      "crossInstance": true,
+      "status": "executing",
+      "steps": [
+        {
+          "step": 1,
+          "instanceId": "cin_test00000000000000000001",
+          "instructionDigest": "sha256:cbd1604725a77c142fee539d3a8a027bd9d32af0a07f1c503160b7d09db94b9c",
+          "dependsOn": [],
+          "status": "unresolved",
+          "attempt": 1
+        },
+        {
+          "step": 2,
+          "instanceId": "cin_test00000000000000000002",
+          "instructionDigest": "sha256:7b5b1717c611a31bdaae8ad2c57bb0a56e4dbbfeaef591fbd0a6eb66750ae37d",
+          "dependsOn": [
+            1
+          ],
+          "status": "queued",
+          "attempt": 0
+        },
+        {
+          "step": 3,
+          "instanceId": "cin_test00000000000000000002",
+          "instructionDigest": "sha256:5fdb7b606a65558867b76f3d6dfbfa335d17a7cc71391138575cfd1f484adaeb",
+          "dependsOn": [],
+          "status": "verified",
+          "attempt": 1
+        }
+      ],
+      "summary": {
+        "verified": 1,
+        "reportedNotVerified": 0,
+        "conflict": 0,
+        "failed": 0,
+        "outcomeUnknown": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "open": 2
+      },
+      "resolution": {
+        "state": "open"
+      },
+      "digest": "sha256:6b91dafceb5865358743265cbd9f6b035164f68f682efe2c6aae6b9770d2b404"
+    },
+    {
+      "groupId": "rgp_test00000000000000000003",
+      "failurePolicy": "continue_independent",
+      "crossInstance": true,
+      "status": "expired",
+      "steps": [
+        {
+          "step": 1,
+          "instanceId": "cin_test00000000000000000001",
+          "instructionDigest": "sha256:cbd1604725a77c142fee539d3a8a027bd9d32af0a07f1c503160b7d09db94b9c",
+          "dependsOn": [],
+          "status": "verified",
+          "attempt": 1,
+          "notices": [
+            "VERIFIED_BY_RECONCILIATION"
+          ]
+        },
+        {
+          "step": 2,
+          "instanceId": "cin_test00000000000000000002",
+          "instructionDigest": "sha256:7b5b1717c611a31bdaae8ad2c57bb0a56e4dbbfeaef591fbd0a6eb66750ae37d",
+          "dependsOn": [
+            1
+          ],
+          "status": "outcome_unknown",
+          "attempt": 1,
+          "code": "REPORTED_NOT_VERIFIED"
+        },
+        {
+          "step": 3,
+          "instanceId": "cin_test00000000000000000002",
+          "instructionDigest": "sha256:5fdb7b606a65558867b76f3d6dfbfa335d17a7cc71391138575cfd1f484adaeb",
+          "dependsOn": [],
+          "status": "verified",
+          "attempt": 1
+        }
+      ],
+      "summary": {
+        "verified": 2,
+        "reportedNotVerified": 1,
+        "conflict": 0,
+        "failed": 0,
+        "outcomeUnknown": 0,
+        "skipped": 0,
+        "cancelled": 0,
+        "open": 0
+      },
+      "resolution": {
+        "state": "settled",
+        "outcome": "completed_unverified",
+        "settledAt": "2026-12-30T11:00:00.000Z"
+      },
+      "digest": "sha256:6b91dafceb5865358743265cbd9f6b035164f68f682efe2c6aae6b9770d2b404"
+    }
+  ],
+  "notes": [
+    "instructionDigest values are illustrative digests of placeholder instructions; each group digest is computed from its steps as 07 section 5 defines.",
+    "groups[2] is group 2 later (D34): the deadline passed while step 1 was unresolved, so the status is expired and stays expired. Step 1 was later verified by reconciliation, step 2 ended with the connector reporting applied but nothing independently verified, step 3 was verified. resolution shows it settled as completed_unverified (rule 5: every step verified or connector-reported applied, one only reported), never completed; summary counts verified and connector-reported steps separately. A later restore of step 2's record needs the audited acknowledgement (D33)."
+  ]
+}

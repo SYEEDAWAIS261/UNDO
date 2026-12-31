@@ -1,0 +1,254 @@
+{
+  "suite": "numbers",
+  "protocol": "2.0",
+  "status": "proposed",
+  "source": "reference implementation of UNDO-NUM-1 (scratch)",
+  "description": "Each JSON number token under plain RFC 8785 (canonical form after IEEE-754 conversion) and under UNDO-NUM-1, UNDO's stricter profile. The UNDO-NUM-1 limits are UNDO rules, not RFC 8785 requirements.",
+  "profile": {
+    "name": "UNDO-NUM-1",
+    "grammar": "RFC 8259",
+    "rejects": [
+      "non-finite after conversion",
+      "a non-zero token that rounds to 0",
+      "|value| > 9007199254740991"
+    ],
+    "negativeZero": "accepted, canonical and stored as 0"
+  },
+  "cases": [
+    {
+      "id": "token:9007199254740991",
+      "token": "9007199254740991",
+      "rfc8785": {
+        "canonical": "9007199254740991"
+      },
+      "expect": "9007199254740991"
+    },
+    {
+      "id": "token:-9007199254740991",
+      "token": "-9007199254740991",
+      "rfc8785": {
+        "canonical": "-9007199254740991"
+      },
+      "expect": "-9007199254740991"
+    },
+    {
+      "id": "token:9007199254740992",
+      "token": "9007199254740992",
+      "rfc8785": {
+        "canonical": "9007199254740992"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:9007199254740993",
+      "token": "9007199254740993",
+      "rfc8785": {
+        "canonical": "9007199254740992"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:-9007199254740992",
+      "token": "-9007199254740992",
+      "rfc8785": {
+        "canonical": "-9007199254740992"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:1e20",
+      "token": "1e20",
+      "rfc8785": {
+        "canonical": "100000000000000000000"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:1E30",
+      "token": "1E30",
+      "rfc8785": {
+        "canonical": "1e+30"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:1e400",
+      "token": "1e400",
+      "rfc8785": {
+        "error": "not I-JSON: outside IEEE-754 double range"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:1e-400",
+      "token": "1e-400",
+      "rfc8785": {
+        "canonical": "0"
+      },
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "token:-0",
+      "token": "-0",
+      "rfc8785": {
+        "canonical": "0"
+      },
+      "expect": "0"
+    },
+    {
+      "id": "token:-0.0",
+      "token": "-0.0",
+      "rfc8785": {
+        "canonical": "0"
+      },
+      "expect": "0"
+    },
+    {
+      "id": "token:0",
+      "token": "0",
+      "rfc8785": {
+        "canonical": "0"
+      },
+      "expect": "0"
+    },
+    {
+      "id": "token:4.50",
+      "token": "4.50",
+      "rfc8785": {
+        "canonical": "4.5"
+      },
+      "expect": "4.5"
+    },
+    {
+      "id": "token:19.99",
+      "token": "19.99",
+      "rfc8785": {
+        "canonical": "19.99"
+      },
+      "expect": "19.99"
+    },
+    {
+      "id": "token:0.1",
+      "token": "0.1",
+      "rfc8785": {
+        "canonical": "0.1"
+      },
+      "expect": "0.1"
+    },
+    {
+      "id": "token:2e-3",
+      "token": "2e-3",
+      "rfc8785": {
+        "canonical": "0.002"
+      },
+      "expect": "0.002"
+    },
+    {
+      "id": "token:1E3",
+      "token": "1E3",
+      "rfc8785": {
+        "canonical": "1000"
+      },
+      "expect": "1000"
+    },
+    {
+      "id": "token:1e-7",
+      "token": "1e-7",
+      "rfc8785": {
+        "canonical": "1e-7"
+      },
+      "expect": "1e-7"
+    },
+    {
+      "id": "token:1.5e-300",
+      "token": "1.5e-300",
+      "rfc8785": {
+        "canonical": "1.5e-300"
+      },
+      "expect": "1.5e-300"
+    },
+    {
+      "id": "token:5e-324",
+      "token": "5e-324",
+      "rfc8785": {
+        "canonical": "5e-324"
+      },
+      "expect": "5e-324"
+    },
+    {
+      "id": "token:9007199254740991.4",
+      "token": "9007199254740991.4",
+      "rfc8785": {
+        "canonical": "9007199254740991"
+      },
+      "expect": "9007199254740991"
+    },
+    {
+      "id": "token:01",
+      "token": "01",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "token:1.",
+      "token": "1.",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "token:+1",
+      "token": "+1",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "token:.5",
+      "token": ".5",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "token:0x10",
+      "token": "0x10",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    },
+    {
+      "id": "token:NaN",
+      "token": "NaN",
+      "rfc8785": {
+        "error": "INVALID_NUMBER (RFC 8259 grammar)"
+      },
+      "expectError": "INVALID_NUMBER"
+    }
+  ],
+  "observed": {
+    "note": "Behaviour observed on 2026-12-29 with Node v22.23.5 and PHP 8.3.6 (json_decode with JSON_THROW_ON_ERROR). Informative, not normative.",
+    "node_JSON_parse": {
+      "9007199254740993": "9007199254740992 (rounded, no error)",
+      "1e400": "Infinity; JSON.stringify writes null",
+      "-0": "-0"
+    },
+    "php_json_decode": {
+      "9007199254740993": "int 9007199254740993 (exact)",
+      "12345678901234567890": "float 1.2345678901234567E+19 (lossy); a string only with JSON_BIGINT_AS_STRING",
+      "1e400": "INF (no error)",
+      "1e-400": "0.0 (no error)",
+      "1E3": "float 1000.0",
+      "-0.0": "float -0.0, encoded back as -0"
+    },
+    "php_serialize_precision_14": {
+      "0.1+0.2": "encoded as 0.3 (lossy); serialize_precision = -1 encodes 0.30000000000000004"
+    }
+  }
+}

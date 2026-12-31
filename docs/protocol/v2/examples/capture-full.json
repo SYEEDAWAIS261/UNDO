@@ -1,0 +1,75 @@
+{
+  "title": "Full capture",
+  "description": "before and after are both present. The server diffs them; known state becomes after.",
+  "validates": [
+    {
+      "schema": "capture-event.schema.json",
+      "pointer": "/request",
+      "valid": true
+    }
+  ],
+  "request": {
+    "events": [
+      {
+        "sourceEventId": "shop:evt:000918231",
+        "order": {
+          "sequence": "100",
+          "version": "7"
+        },
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "before": {
+          "name": "Lamp",
+          "price": "12.00"
+        },
+        "after": {
+          "name": "Lamp",
+          "price": "10.00"
+        },
+        "actor": {
+          "id": "u7",
+          "type": "user"
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "status": "COMMITTED"
+      },
+      {
+        "sourceEventId": "shop:evt:000918232",
+        "order": {
+          "sequence": "101",
+          "version": "1"
+        },
+        "resource": "product",
+        "resourceId": "p2",
+        "operation": "CREATE",
+        "capture": "full",
+        "after": {
+          "name": "Desk",
+          "price": "120.00"
+        },
+        "occurredAt": "2026-12-29T10:00:01.000Z",
+        "status": "COMMITTED"
+      }
+    ]
+  },
+  "server": {
+    "note": "Digests per 07 section 5: the instance comes from the signed x-undo-instance header; sourceEventId, idempotencyKey and metadata are excluded. Money is a fixed-scale decimal string (decision D9).",
+    "instanceId": "cin_test00000000000000000001",
+    "provenance": {
+      "beforeM6": "capture mode full is declared in the grant, so both events are event_provisional: stored, deduplicated, ordered and redacted as usual; their values are provisional state only, never trusted record state and never restore targets, expected values or plan inputs (02 section 2.1, 04 section 3, D32)",
+      "afterM6": "with full conformance-tested at ingest, p1 trusted state becomes the after of event 000918231 at v7 and p2 trusted state the after of 000918232 at v1"
+    },
+    "eventDigests": [
+      {
+        "sourceEventId": "shop:evt:000918231",
+        "digest": "sha256:a6feab45c980bce5056d1fbee7a27d58a8806f6d6d943d94c86755db6b9bfb3d"
+      },
+      {
+        "sourceEventId": "shop:evt:000918232",
+        "digest": "sha256:6e89224de19239acd4bf07fe41712ff9a44114b42617c74968a63fec5729f17a"
+      }
+    ]
+  }
+}

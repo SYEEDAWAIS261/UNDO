@@ -1,0 +1,1527 @@
+{
+  "suite": "verification-rules",
+  "protocol": "2.0",
+  "status": "proposed",
+  "source": "reference decision function for 04-restore-levels-instructions-verification.md sections 5 and 7 (rules R8–R12); scratch",
+  "description": "Server decision from verify evidence. read.state for fields: target | expected | other; for recreate: target | missing | other. read.version: pre (equals the precondition version) | greater. readAssurance, markerAssurance and keyLookupAssurance are the assurance of the read guarantee used (declared | conformance_tested). phase: uncertain (lease expired or indeterminate) | reported_applied (the connector reported applied without authoritative evidence). attempt is the number of write attempts made; lastResult is the latest attempt's connector-reported result. expect.step is the next step state; expect.code the step code; expect.notice a notice.",
+  "definitiveRefusals": {
+    "statuses": [
+      "unsupported"
+    ],
+    "failedCodes": [
+      "NO_HANDLER",
+      "RECREATE_UNSUPPORTED",
+      "UNSAFE_PATH",
+      "PRIVACY_NEEDS_NEWER_SERVER",
+      "PROTECTED_FIELD",
+      "CALCULATED_STORED"
+    ]
+  },
+  "cases": [
+    {
+      "id": "fields-linearizable-target-verified",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "id": "fields-eventual-target-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "a stale replica can show the target (e.g. the value before the original change)"
+    },
+    {
+      "id": "fields-eventual-target-trusted-newer-version-verified",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "version": "greater"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "id": "fields-eventual-target-newer-app-counter-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "app_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "version": "greater"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "app_counter, timestamp and none are never evidence"
+    },
+    {
+      "id": "fields-eventual-target-newer-version-untested-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "version": "greater"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "fields-no-fence-linearizable-expected-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R10: without a fence, not_applied is never concluded"
+    },
+    {
+      "id": "fields-no-fence-deadline-outcome-unknown",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": true,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "outcome_unknown",
+        "code": "DEADLINE_PASSED"
+      }
+    },
+    {
+      "id": "fields-version-cas-linearizable-pre-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "fields-version-cas-auto-retry-queued",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "commit_position",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": true,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "queued"
+      }
+    },
+    {
+      "id": "fields-version-cas-bounded-read-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "bounded",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "negative conclusions need a linearizable read"
+    },
+    {
+      "id": "fields-version-cas-fence-untested-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "declared",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "fields-version-cas-app-counter-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "app_counter",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R4: only store_counter or commit_position can back version_cas"
+    },
+    {
+      "id": "fields-marker-absent-linearizable-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "absent",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "fields-marker-absent-eventual-marker-read-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "absent",
+        "markerConsistency": "eventual",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "fields-marker-present-record-changed-diverged",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "present",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "other"
+        }
+      },
+      "expect": {
+        "outcome": "diverged",
+        "step": "conflict",
+        "code": "RECONCILE_DIVERGED"
+      },
+      "note": "R11"
+    },
+    {
+      "id": "fields-linearizable-other-diverged",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "other"
+        }
+      },
+      "expect": {
+        "outcome": "diverged",
+        "step": "conflict",
+        "code": "RECONCILE_DIVERGED"
+      }
+    },
+    {
+      "id": "fields-eventual-other-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "other"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "fields-platform-idempotency-linearizable-not-found-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "platformKey": "not_found",
+        "platformKeyConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "fields-platform-idempotency-eventual-not-found-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "platformKey": "not_found",
+        "platformKeyConsistency": "eventual",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "an eventually consistent missing key is not proof"
+    },
+    {
+      "id": "fields-platform-idempotency-window-ended-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": false,
+        "platformKey": "not_found",
+        "platformKeyConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R7: after the window the fence counts as none, permanently"
+    },
+    {
+      "id": "fields-value-cas-is-not-a-fence",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "value_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R3: value_cas is a conditional write, never a fence"
+    },
+    {
+      "id": "recreate-key-found-on-eventual-read-verified",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "keyOnRecord": "found"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "id": "recreate-original-id-missing-linearizable-no-fence-inconclusive",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R6: original-id uniqueness is not a fence (the record may have been created and deleted)"
+    },
+    {
+      "id": "recreate-search-miss-inconclusive",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "absent",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "eventual",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "a missing search or index result is never proof"
+    },
+    {
+      "id": "recreate-marker-absent-linearizable-retry-ready",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "absent",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "recreate-marker-present-record-deleted-diverged",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "present",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "diverged",
+        "step": "conflict",
+        "code": "RECONCILE_DIVERGED"
+      },
+      "note": "R11: created, then deleted by someone else"
+    },
+    {
+      "id": "fields-marker-present-linearizable-target-verified",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "present",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      },
+      "note": "R11"
+    },
+    {
+      "id": "fields-platform-idempotency-no-key-lookup-linearizable-expected-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      },
+      "note": "a linearizable record read is sufficient; the key lookup is optional"
+    },
+    {
+      "id": "fields-platform-idempotency-key-found-expected-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "platformKey": "found",
+        "platformKeyConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "the platform processed the key but the record shows the precondition: not proof either way"
+    },
+    {
+      "id": "recreate-platform-idempotency-linearizable-missing-retry-ready",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "platformKey": "not_found",
+        "platformKeyConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "retry-ready-rechecked-after-window-ended-unresolved",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R8 is evaluated again on every transition out of retry_ready; once the window has ended the step returns to unresolved (04 section 9)"
+    },
+    {
+      "id": "declared-read-linearizable-target-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "D29: an untested read never establishes verified"
+    },
+    {
+      "id": "declared-read-version-cas-pre-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "D29: no not_applied, so no retry_ready"
+    },
+    {
+      "id": "declared-read-other-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "other"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "D29: no diverged from an untested read"
+    },
+    {
+      "id": "declared-read-trusted-newer-version-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "version": "greater"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "declared-read-recreate-key-found-inconclusive",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "eventual",
+          "state": "target",
+          "keyOnRecord": "found"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "declared-marker-read-marker-present-record-missing-inconclusive",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "declared",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "present",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      },
+      "note": "R11 needs a tested marker read; without it a missing record proves nothing"
+    },
+    {
+      "id": "declared-marker-read-marker-absent-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "instruction_marker",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "declared",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "marker": "absent",
+        "markerConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "declared-key-lookup-not-found-inconclusive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "platform_idempotency",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "declared",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "insideIdempotencyWindow": true,
+        "platformKey": "not_found",
+        "platformKeyConsistency": "linearizable",
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    },
+    {
+      "id": "reported-applied-tested-read-target-verified",
+      "input": {
+        "kind": "fields",
+        "phase": "reported_applied",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "id": "reported-applied-untested-read-target-verifying",
+      "input": {
+        "kind": "fields",
+        "phase": "reported_applied",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "verifying"
+      },
+      "note": "the connector reported success; nothing independent proves it yet"
+    },
+    {
+      "id": "reported-applied-deadline-outcome-unknown",
+      "input": {
+        "kind": "fields",
+        "phase": "reported_applied",
+        "fence": "none",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "declared",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "none",
+        "versionAssurance": "declared",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": true,
+        "read": {
+          "consistency": "linearizable",
+          "state": "target"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "outcome_unknown",
+        "code": "REPORTED_NOT_VERIFIED"
+      },
+      "note": "connector-reported, never independently verified"
+    },
+    {
+      "id": "reported-applied-tested-read-expected-diverged",
+      "input": {
+        "kind": "fields",
+        "phase": "reported_applied",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "diverged",
+        "step": "conflict",
+        "code": "RECONCILE_DIVERGED",
+        "notice": "REPORT_CONTRADICTED"
+      },
+      "note": "the report is contradicted; no retry follows"
+    },
+    {
+      "id": "definitive-refusal-on-retry-not-applied-failed",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "failed",
+          "code": "PROTECTED_FIELD"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "failed",
+        "code": "PROTECTED_FIELD"
+      },
+      "note": "R12a: one verify, then failed with the refusal code"
+    },
+    {
+      "id": "unsupported-on-retry-not-applied-failed",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "unsupported",
+          "code": "NO_HANDLER"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "failed",
+        "code": "NO_HANDLER"
+      }
+    },
+    {
+      "id": "definitive-refusal-on-retry-earlier-attempt-landed-verified",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "failed",
+          "code": "PROTECTED_FIELD"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "target",
+          "version": "greater"
+        }
+      },
+      "expect": {
+        "outcome": "verified",
+        "step": "verified"
+      }
+    },
+    {
+      "id": "definitive-refusal-on-retry-verify-inconclusive-outcome-unknown",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "failed",
+          "code": "PROTECTED_FIELD"
+        },
+        "read": {
+          "consistency": "eventual",
+          "state": "expected"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "outcome_unknown",
+        "code": "VERIFY_INCONCLUSIVE"
+      },
+      "note": "R12a: one verify only; no further write"
+    },
+    {
+      "id": "non-definitive-conflict-on-retry-below-limit-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "conflict",
+          "code": "LIVE_VALUE_CHANGED"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "handler-exception-on-retry-is-not-definitive",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 2,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "failed",
+          "code": "HANDLER_EXCEPTION"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "retry-limit-reached-failed",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 3,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "lastResult": {
+          "status": "conflict",
+          "code": "LIVE_VALUE_CHANGED"
+        },
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "failed",
+        "code": "RETRY_LIMIT_REACHED"
+      },
+      "note": "R12b: default limit 3 write attempts"
+    },
+    {
+      "id": "max-attempts-1-no-retry-failed",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 1,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "failed",
+        "code": "RETRY_LIMIT_REACHED"
+      },
+      "note": "R12b: with a limit of 1 a proven not-applied attempt ends failed"
+    },
+    {
+      "id": "max-attempts-5-attempt-4-retry-ready",
+      "input": {
+        "kind": "fields",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 4,
+        "maxAttempts": 5,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "expected",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "not_applied",
+        "step": "retry_ready"
+      }
+    },
+    {
+      "id": "recreate-version-cas-is-not-a-recreate-fence",
+      "input": {
+        "kind": "recreate",
+        "phase": "uncertain",
+        "fence": "version_cas",
+        "fenceAssurance": "conformance_tested",
+        "readAssurance": "conformance_tested",
+        "markerAssurance": "conformance_tested",
+        "keyLookupAssurance": "conformance_tested",
+        "versionKind": "store_counter",
+        "versionAssurance": "conformance_tested",
+        "attempt": 1,
+        "maxAttempts": 3,
+        "autoRetry": false,
+        "deadlinePassed": false,
+        "read": {
+          "consistency": "linearizable",
+          "state": "missing",
+          "version": "pre"
+        }
+      },
+      "expect": {
+        "outcome": "inconclusive",
+        "step": "unresolved"
+      }
+    }
+  ]
+}

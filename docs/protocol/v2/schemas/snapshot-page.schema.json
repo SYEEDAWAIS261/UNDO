@@ -1,0 +1,56 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:snapshot-page",
+  "title": "PUT /api/v2/snapshots/:id/pages/:seq body (protocol 2.0, proposed)",
+  "description": "One snapshot page. Pages are staged and never affect known state until the snapshot completes and its records are admitted. $defs.complete is the completion body and $defs.pageAck the server's answer to a page.",
+  "type": "object",
+  "required": ["cursorIn", "cursorOut", "records", "last"],
+  "additionalProperties": false,
+  "properties": {
+    "cursorIn": { "type": ["string", "null"], "maxLength": 1024, "description": "null for page 1; otherwise exactly the previous page's cursorOut." },
+    "cursorOut": { "type": "string", "minLength": 1, "maxLength": 1024, "description": "Opaque to the server. Stored, never interpreted." },
+    "records": {
+      "type": "array",
+      "maxItems": 1000,
+      "items": {
+        "type": "object",
+        "required": ["resourceId", "state"],
+        "additionalProperties": false,
+        "properties": {
+          "resourceId": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "state": { "type": "object", "description": "The full stored record. Redacted by the server like an event." },
+          "order": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": { "version": { "type": "string", "pattern": "^(0|[1-9][0-9]{0,19})$" } },
+            "description": "The record version read with it. Required for enumeration snapshots of resources that declare a record version."
+          }
+        }
+      }
+    },
+    "last": { "type": "boolean" }
+  },
+  "$defs": {
+    "complete": {
+      "type": "object",
+      "required": ["pages", "records", "lastCursor"],
+      "additionalProperties": false,
+      "properties": {
+        "pages": { "type": "integer", "minimum": 1 },
+        "records": { "type": "integer", "minimum": 0 },
+        "lastCursor": { "type": "string", "minLength": 1, "maxLength": 1024 },
+        "sourceCount": { "type": "integer", "minimum": 0, "description": "Optional count from the source. A mismatch fails a point_in_time snapshot and is a COUNT_MISMATCH notice for an enumeration." }
+      }
+    },
+    "pageAck": {
+      "type": "object",
+      "required": ["seq", "pageDigest", "chainDigest"],
+      "additionalProperties": false,
+      "properties": {
+        "seq": { "type": "integer", "minimum": 1 },
+        "pageDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" },
+        "chainDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$" }
+      }
+    }
+  }
+}

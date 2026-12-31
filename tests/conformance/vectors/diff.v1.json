@@ -1,0 +1,449 @@
+{
+  "suite": "diff",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "v1 diff(), applyChanges(), revertChanges() and flattenFields(). before: null means \"no before\" (CREATE).",
+  "cases": [
+    {
+      "id": "changed-leaf",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "price": 10,
+          "name": "A"
+        },
+        "after": {
+          "price": 12,
+          "name": "A"
+        }
+      },
+      "expect": [
+        {
+          "field": "price",
+          "before": 10,
+          "after": 12
+        }
+      ]
+    },
+    {
+      "id": "missing-is-not-null",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "a": 1,
+          "n": null
+        },
+        "after": {
+          "b": 2,
+          "n": null
+        }
+      },
+      "expect": [
+        {
+          "field": "a",
+          "before": 1
+        },
+        {
+          "field": "b",
+          "after": 2
+        }
+      ]
+    },
+    {
+      "id": "null-vs-missing",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "a": null
+        },
+        "after": {}
+      },
+      "expect": [
+        {
+          "field": "a",
+          "before": null
+        }
+      ]
+    },
+    {
+      "id": "nested-object-to-leaves",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "specs": {
+            "ram": 8,
+            "cpu": "x"
+          }
+        },
+        "after": {
+          "specs": {
+            "ram": 16,
+            "cpu": "x"
+          }
+        }
+      },
+      "expect": [
+        {
+          "field": "specs.ram",
+          "before": 8,
+          "after": 16
+        }
+      ]
+    },
+    {
+      "id": "arrays-are-one-value",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        },
+        "after": {
+          "tags": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": [
+        {
+          "field": "tags",
+          "before": [
+            "a",
+            "b"
+          ],
+          "after": [
+            "b",
+            "a"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dotted-key-object-is-one-value",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "meta": {
+            "a.b": 1
+          }
+        },
+        "after": {
+          "meta": {
+            "a.b": 2
+          }
+        }
+      },
+      "expect": [
+        {
+          "field": "meta",
+          "before": {
+            "a.b": 1
+          },
+          "after": {
+            "a.b": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "dollar-key-object-is-one-value",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "q": {
+            "$gt": 1
+          }
+        },
+        "after": {
+          "q": {
+            "$gt": 2
+          }
+        }
+      },
+      "expect": [
+        {
+          "field": "q",
+          "before": {
+            "$gt": 1
+          },
+          "after": {
+            "$gt": 2
+          }
+        }
+      ]
+    },
+    {
+      "id": "object-replaced-by-scalar",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "x": {
+            "y": 1
+          }
+        },
+        "after": {
+          "x": 5
+        }
+      },
+      "expect": [
+        {
+          "field": "x",
+          "before": {
+            "y": 1
+          },
+          "after": 5
+        }
+      ]
+    },
+    {
+      "id": "no-change",
+      "fn": "diff",
+      "input": {
+        "before": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        },
+        "after": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        }
+      },
+      "expect": []
+    },
+    {
+      "id": "create-without-before",
+      "fn": "diff",
+      "input": {
+        "before": null,
+        "after": {
+          "id": "p1",
+          "price": 10
+        }
+      },
+      "expect": [
+        {
+          "field": "id",
+          "after": "p1"
+        },
+        {
+          "field": "price",
+          "after": 10
+        }
+      ]
+    },
+    {
+      "id": "round-trip:changed-leaf",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "price": 10,
+          "name": "A"
+        },
+        "after": {
+          "price": 12,
+          "name": "A"
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:missing-is-not-null",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "a": 1,
+          "n": null
+        },
+        "after": {
+          "b": 2,
+          "n": null
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:null-vs-missing",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "a": null
+        },
+        "after": {}
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:nested-object-to-leaves",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "specs": {
+            "ram": 8,
+            "cpu": "x"
+          }
+        },
+        "after": {
+          "specs": {
+            "ram": 16,
+            "cpu": "x"
+          }
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:arrays-are-one-value",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "tags": [
+            "a",
+            "b"
+          ]
+        },
+        "after": {
+          "tags": [
+            "b",
+            "a"
+          ]
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:dotted-key-object-is-one-value",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "meta": {
+            "a.b": 1
+          }
+        },
+        "after": {
+          "meta": {
+            "a.b": 2
+          }
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:dollar-key-object-is-one-value",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "q": {
+            "$gt": 1
+          }
+        },
+        "after": {
+          "q": {
+            "$gt": 2
+          }
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:object-replaced-by-scalar",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "x": {
+            "y": 1
+          }
+        },
+        "after": {
+          "x": 5
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "round-trip:no-change",
+      "fn": "applyChanges+revertChanges",
+      "input": {
+        "before": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        },
+        "after": {
+          "a": [
+            1,
+            {
+              "b": 2
+            }
+          ]
+        }
+      },
+      "expect": {
+        "applyEqualsAfter": true,
+        "revertEqualsBefore": true
+      }
+    },
+    {
+      "id": "flatten-fields",
+      "fn": "flattenFields",
+      "input": {
+        "record": {
+          "a": 1,
+          "b": {
+            "c": 2
+          }
+        }
+      },
+      "expect": [
+        {
+          "field": "a",
+          "value": 1
+        },
+        {
+          "field": "b",
+          "value": {
+            "c": 2
+          }
+        }
+      ]
+    }
+  ]
+}

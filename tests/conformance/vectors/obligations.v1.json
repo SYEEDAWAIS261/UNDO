@@ -1,0 +1,221 @@
+{
+  "suite": "obligations",
+  "protocol": "1.0",
+  "status": "normative",
+  "source": "packages/shared @ 62ab95e198b89614c6f28e9b92b848689a0fde28",
+  "description": "What a finished restore must prove. An obligation whose location overlaps a redacted path must be proved by a private check; a private check for a visible location is refused.",
+  "cases": [
+    {
+      "id": "fields-set-and-unset",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "fields",
+        "changes": [
+          {
+            "field": "price",
+            "action": "set",
+            "value": 10
+          },
+          {
+            "field": "promo",
+            "action": "unset"
+          }
+        ]
+      },
+      "redactedFields": [],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "price",
+          "location": "price",
+          "key": "equals_requested:price",
+          "redacted": false
+        },
+        {
+          "check": "equals_requested",
+          "field": "promo",
+          "location": "promo",
+          "key": "equals_requested:promo",
+          "redacted": false
+        }
+      ]
+    },
+    {
+      "id": "fields-skipped-top-level-unchanged",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "fields",
+        "changes": [
+          {
+            "field": "price"
+          },
+          {
+            "field": "total"
+          }
+        ],
+        "skipped": [
+          "total"
+        ]
+      },
+      "redactedFields": [],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "price",
+          "location": "price",
+          "key": "equals_requested:price",
+          "redacted": false
+        },
+        {
+          "check": "unchanged",
+          "field": "total",
+          "location": "total",
+          "key": "unchanged:total",
+          "redacted": false
+        }
+      ]
+    },
+    {
+      "id": "fields-skipped-inside-absent",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "fields",
+        "changes": [
+          {
+            "field": "specs"
+          }
+        ],
+        "skipped": [
+          "specs.score"
+        ]
+      },
+      "redactedFields": [],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "specs",
+          "location": "specs",
+          "key": "equals_requested:specs",
+          "redacted": false
+        },
+        {
+          "check": "absent",
+          "field": "specs.score",
+          "location": "specs",
+          "key": "absent:specs.score",
+          "redacted": false
+        }
+      ]
+    },
+    {
+      "id": "fields-private-evidence",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "fields",
+        "changes": [
+          {
+            "field": "customer"
+          }
+        ]
+      },
+      "redactedFields": [
+        "customer.email"
+      ],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "customer",
+          "location": "customer",
+          "key": "equals_requested:customer",
+          "redacted": true
+        }
+      ]
+    },
+    {
+      "id": "recreate-kept-fields-and-absent",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "recreate",
+        "record": {
+          "name": "A",
+          "price": 1,
+          "score": 9,
+          "secretNote": "x"
+        },
+        "skipped": [
+          "score"
+        ],
+        "privatePaths": [
+          "secretNote"
+        ]
+      },
+      "redactedFields": [],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "name",
+          "location": "name",
+          "key": "equals_requested:name",
+          "redacted": false
+        },
+        {
+          "check": "equals_requested",
+          "field": "price",
+          "location": "price",
+          "key": "equals_requested:price",
+          "redacted": false
+        },
+        {
+          "check": "absent",
+          "field": "score",
+          "location": "score",
+          "key": "absent:score",
+          "redacted": false
+        }
+      ]
+    },
+    {
+      "id": "recreate-skipped-array-path",
+      "fn": "buildObligations+isRedacted+obligationKey",
+      "input": {
+        "mode": "recreate",
+        "record": {
+          "name": "A",
+          "images": [
+            {
+              "url": "u",
+              "thumb": "t"
+            }
+          ]
+        },
+        "skipped": [
+          "images[].thumb"
+        ]
+      },
+      "redactedFields": [],
+      "expect": [
+        {
+          "check": "equals_requested",
+          "field": "name",
+          "location": "name",
+          "key": "equals_requested:name",
+          "redacted": false
+        },
+        {
+          "check": "equals_requested",
+          "field": "images",
+          "location": "images",
+          "key": "equals_requested:images",
+          "redacted": false
+        },
+        {
+          "check": "absent",
+          "field": "images[].thumb",
+          "location": "images",
+          "key": "absent:images[].thumb",
+          "redacted": false
+        }
+      ]
+    }
+  ]
+}

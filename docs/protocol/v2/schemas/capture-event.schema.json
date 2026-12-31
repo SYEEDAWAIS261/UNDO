@@ -1,0 +1,318 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:capture-event",
+  "title": "POST /api/v2/events body (protocol 2.0, proposed)",
+  "description": "A batch of up to 500 change events from one instance. The instance comes from the signed x-undo-instance header, never from the body. Byte, string and number rules J1-J6 apply before this schema. See 02-capture-dedup-ordering.md.",
+  "type": "object",
+  "required": [
+    "events"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "events": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "$ref": "#/$defs/event"
+      }
+    }
+  },
+  "$defs": {
+    "decimalString": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]{0,19})$"
+    },
+    "eventField": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?!(?:.*\\.)?(?:__proto__|constructor|prototype)(?:\\.|$))(?!(?:.*\\.)?[0-9]+(?:\\.|$))[^.$][^.]*(?:\\.[^.$][^.]*)*$",
+      "description": "v1 event-field grammar (isSafePath) with the v2 restriction that no segment is all digits (D10)."
+    },
+    "skipPath": {
+      "type": "string",
+      "maxLength": 512,
+      "pattern": "^(?!(?:__proto__|constructor|prototype)(?:\\[\\])?(?:\\.|$))(?![0-9]+(?:\\[\\])?(?:\\.|$))[^.\\[\\]$][^.\\[\\]]*(?:\\[\\])?(?:\\.(?!(?:__proto__|constructor|prototype)(?:\\[\\])?(?:\\.|$))(?![0-9]+(?:\\[\\])?(?:\\.|$))[^.\\[\\]$][^.\\[\\]]*(?:\\[\\])?)*$"
+    },
+    "event": {
+      "type": "object",
+      "required": [
+        "sourceEventId",
+        "order",
+        "resource",
+        "resourceId",
+        "operation",
+        "capture",
+        "occurredAt"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "sourceEventId": {
+          "type": "string",
+          "pattern": "^[\\x21-\\x7e]{1,200}$",
+          "description": "Unique per (project, instance). Required in v2 (decision D21)."
+        },
+        "order": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "Carries the keys the manifest declares for this resource: sequence for stream ordering, version for record ordering. A declared key that is missing is refused with ORDER_KEY_MISSING.",
+          "properties": {
+            "sequence": {
+              "$ref": "#/$defs/decimalString"
+            },
+            "version": {
+              "$ref": "#/$defs/decimalString"
+            }
+          }
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "resourceId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "resourceLabel": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "operation": {
+          "enum": [
+            "CREATE",
+            "UPDATE",
+            "DELETE",
+            "BULK_UPDATE",
+            "BULK_DELETE"
+          ]
+        },
+        "capture": {
+          "enum": [
+            "full",
+            "after_only",
+            "id_only"
+          ]
+        },
+        "before": {
+          "type": "object"
+        },
+        "after": {
+          "type": "object",
+          "description": "With after_only this is the full stored record, never a patch."
+        },
+        "changedFields": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/eventField"
+          },
+          "description": "Untrusted hint, shown only."
+        },
+        "actor": {
+          "type": "object",
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "type": {
+              "type": "string",
+              "maxLength": 40,
+              "default": "user"
+            },
+            "name": {
+              "type": "string",
+              "maxLength": 200
+            }
+          }
+        },
+        "occurredAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "At most 5 minutes in the future."
+        },
+        "status": {
+          "enum": [
+            "PENDING",
+            "COMMITTED"
+          ],
+          "default": "PENDING"
+        },
+        "redactedFields": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/skipPath"
+          }
+        },
+        "metadata": {
+          "type": "object",
+          "description": "At most 4096 bytes as canonical JSON. Excluded from the event digest."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "const": "full"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "operation": {
+                      "const": "CREATE"
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "after"
+                  ],
+                  "not": {
+                    "required": [
+                      "before"
+                    ]
+                  }
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "operation": {
+                      "enum": [
+                        "UPDATE",
+                        "BULK_UPDATE"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "before",
+                    "after"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "operation": {
+                      "enum": [
+                        "DELETE",
+                        "BULK_DELETE"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "before"
+                  ],
+                  "not": {
+                    "required": [
+                      "after"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "const": "after_only"
+              }
+            }
+          },
+          "then": {
+            "not": {
+              "required": [
+                "before"
+              ]
+            },
+            "allOf": [
+              {
+                "if": {
+                  "properties": {
+                    "operation": {
+                      "enum": [
+                        "CREATE",
+                        "UPDATE",
+                        "BULK_UPDATE"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "required": [
+                    "after"
+                  ]
+                }
+              },
+              {
+                "if": {
+                  "properties": {
+                    "operation": {
+                      "enum": [
+                        "DELETE",
+                        "BULK_DELETE"
+                      ]
+                    }
+                  }
+                },
+                "then": {
+                  "not": {
+                    "required": [
+                      "after"
+                    ]
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "capture": {
+                "const": "id_only"
+              }
+            }
+          },
+          "then": {
+            "allOf": [
+              {
+                "not": {
+                  "required": [
+                    "before"
+                  ]
+                }
+              },
+              {
+                "not": {
+                  "required": [
+                    "after"
+                  ]
+                }
+              }
+            ]
+          }
+        }
+      ]
+    }
+  }
+}

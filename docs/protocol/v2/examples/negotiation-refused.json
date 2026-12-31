@@ -1,0 +1,947 @@
+{
+  "title": "Registration refused",
+  "description": "Six refusals. The four manifests deliberately fail the manifest schema.",
+  "validates": [
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/0/response",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/cases/1/request/manifest",
+      "valid": false
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/1/response",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/cases/2/request/manifest",
+      "valid": false
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/2/response",
+      "valid": true
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/3/response",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/cases/4/request/manifest",
+      "valid": false
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/4/response",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json",
+      "pointer": "/cases/5/request/manifest",
+      "valid": false
+    },
+    {
+      "schema": "error.schema.json",
+      "pointer": "/cases/5/response",
+      "valid": true
+    }
+  ],
+  "cases": [
+    {
+      "name": "only protocol 1.0 offered on a v2 route",
+      "request": {
+        "protocol": {
+          "supported": [
+            "1.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "recreate_supported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "checked_write",
+                "recreate": "unsupported",
+                "conditionalWrite": "none",
+                "retryFence": {
+                  "fields": "none",
+                  "recreate": "none"
+                }
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "PROTOCOL_UNSUPPORTED",
+          "message": "This protocol version is not supported",
+          "details": {
+            "supported": [
+              "2.0"
+            ]
+          },
+          "requestId": "req_test1"
+        }
+      }
+    },
+    {
+      "name": "value_cas declared as a retry fence (R3)",
+      "request": {
+        "protocol": {
+          "supported": [
+            "2.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "recreate_supported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "checked_write",
+                "recreate": "unsupported",
+                "conditionalWrite": "value_cas",
+                "retryFence": {
+                  "fields": "value_cas",
+                  "recreate": "none"
+                }
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "MANIFEST_INVALID",
+          "message": "The manifest is not valid",
+          "details": {
+            "pointer": "/resources/1/restore/retryFence/fields"
+          },
+          "requestId": "req_test1"
+        }
+      }
+    },
+    {
+      "name": "platform_idempotency without a platform-enforced absolute not-after or in-flight behaviour (R7)",
+      "request": {
+        "protocol": {
+          "supported": [
+            "2.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "recreate_supported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "checked_write",
+                "recreate": "unsupported",
+                "conditionalWrite": "none",
+                "retryFence": {
+                  "fields": "platform_idempotency",
+                  "recreate": "none"
+                },
+                "platformIdempotency": {
+                  "keyScope": "store",
+                  "keyMaxLength": 255,
+                  "mismatchBehavior": "reject",
+                  "retentionSeconds": 86400,
+                  "keyStatusLookup": {
+                    "available": true,
+                    "consistency": "eventual"
+                  }
+                }
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "MANIFEST_INVALID",
+          "message": "The manifest is not valid",
+          "details": {
+            "pointer": "/resources/1/restore/platformIdempotency"
+          },
+          "requestId": "req_test1"
+        }
+      }
+    },
+    {
+      "name": "a legacy (v1) key on the registration route",
+      "request": {
+        "protocol": {
+          "supported": [
+            "2.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "recreate_supported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "checked_write",
+                "recreate": "unsupported",
+                "conditionalWrite": "none",
+                "retryFence": {
+                  "fields": "none",
+                  "recreate": "none"
+                }
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "CREDENTIAL_MODE_NOT_ALLOWED",
+          "message": "This API key cannot be used for this request",
+          "requestId": "req_test1"
+        }
+      }
+    },
+    {
+      "name": "a fields retry fence declared on a fields level declared unsupported (D36)",
+      "request": {
+        "protocol": {
+          "supported": [
+            "2.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "recreate_supported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "unsupported",
+                "recreate": "unsupported",
+                "conditionalWrite": "none",
+                "retryFence": {
+                  "fields": "instruction_marker",
+                  "recreate": "none"
+                },
+                "markerStore": "same_transaction_table"
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "MANIFEST_INVALID",
+          "message": "The manifest is not valid",
+          "details": {
+            "pointer": "/resources/1/restore/retryFence/fields"
+          },
+          "requestId": "req_test1"
+        }
+      }
+    },
+    {
+      "name": "a recreate retry fence declared with recreate declared unsupported (D36)",
+      "request": {
+        "protocol": {
+          "supported": [
+            "2.0"
+          ]
+        },
+        "instanceKey": "6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10",
+        "manifest": {
+          "manifestVersion": 1,
+          "connector": {
+            "id": "org.example.shopcart",
+            "version": "0.3.0",
+            "displayName": "Example shop",
+            "runtime": {
+              "language": "php",
+              "name": "undo-php",
+              "version": "0.1.0"
+            }
+          },
+          "stream": {
+            "allocation": "per_event"
+          },
+          "resources": [
+            {
+              "name": "product",
+              "label": "Product",
+              "labelField": "name",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "after_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "counter"
+              },
+              "versionKind": "store_counter",
+              "reads": {
+                "byId": {
+                  "consistency": "linearizable"
+                },
+                "marker": {
+                  "consistency": "linearizable"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "point_in_time",
+                  "enumeration"
+                ],
+                "pageSize": 200
+              },
+              "restore": {
+                "fields": "atomic_cas",
+                "recreate": "unsupported",
+                "conditionalWrite": "version_cas",
+                "retryFence": {
+                  "fields": "version_cas",
+                  "recreate": "instruction_marker"
+                },
+                "recreateIdentity": "original_id",
+                "uniqueEnforced": true,
+                "markerStore": "same_transaction_table",
+                "verifyAfterSeconds": 30
+              },
+              "fields": {
+                "calculated": [
+                  "total"
+                ],
+                "excluded": [
+                  "costPrice"
+                ],
+                "types": {
+                  "price": {
+                    "type": "decimal",
+                    "scale": 2
+                  }
+                }
+              }
+            },
+            {
+              "name": "order",
+              "label": "Order",
+              "operations": [
+                "CREATE",
+                "UPDATE",
+                "DELETE"
+              ],
+              "capture": [
+                "full",
+                "id_only"
+              ],
+              "ordering": {
+                "stream": "sequence",
+                "record": "none"
+              },
+              "versionKind": "none",
+              "reads": {
+                "byId": {
+                  "consistency": "eventual"
+                }
+              },
+              "read": true,
+              "snapshots": {
+                "supported": true,
+                "consistency": [
+                  "enumeration"
+                ],
+                "pageSize": 100
+              },
+              "restore": {
+                "fields": "checked_write",
+                "recreate": "unsupported",
+                "conditionalWrite": "none",
+                "retryFence": {
+                  "fields": "none",
+                  "recreate": "none"
+                }
+              }
+            }
+          ],
+          "limits": {
+            "maxBatch": 200
+          }
+        }
+      },
+      "response": {
+        "success": false,
+        "error": {
+          "code": "MANIFEST_INVALID",
+          "message": "The manifest is not valid",
+          "details": {
+            "pointer": "/resources/0/restore/retryFence/recreate"
+          },
+          "requestId": "req_test1"
+        }
+      }
+    }
+  ]
+}

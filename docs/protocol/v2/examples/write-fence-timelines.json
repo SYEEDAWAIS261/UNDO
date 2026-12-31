@@ -1,0 +1,241 @@
+{
+  "title": "Write-fence timelines",
+  "description": "Rules R1-R12 in 04 sections 6, 7 and 9. mechanism names what limits a second commit; it is not always a manifest fence value. commits is the number of attempts of one instruction that commit. Whenever fenceQualifies is true, commits is at most 1 in every ordering.",
+  "timelines": [
+    {
+      "id": "A",
+      "title": "version_cas: delayed first write loses",
+      "mechanism": "version_cas",
+      "fenceQualifies": true,
+      "steps": [
+        "t0 attempt 1 \"write if v=41\" stalls",
+        "t60 lease expires: unresolved",
+        "t70 conformance-tested linearizable verify: v=41, expected: retry_ready",
+        "t75 attempt 2 commits: v=42; its tested linearizable post-read proves the target",
+        "t90 attempt 1 arrives: v != 41, refused by the store"
+      ],
+      "commits": 1,
+      "outcome": "verified"
+    },
+    {
+      "id": "B",
+      "title": "version_cas: delayed first write wins",
+      "mechanism": "version_cas",
+      "fenceQualifies": true,
+      "steps": [
+        "t0 attempt 1 stalls",
+        "t70 verify: v=41: retry_ready",
+        "t72 attempt 1 commits: v=42",
+        "t75 attempt 2 \"if v=41\" refused",
+        "attempt 2 conflict on a retry goes back to verify (R12)",
+        "conformance-tested linearizable verify: v=42, target: verified"
+      ],
+      "commits": 1,
+      "outcome": "verified"
+    },
+    {
+      "id": "C",
+      "title": "no fence",
+      "mechanism": "none",
+      "fenceQualifies": false,
+      "steps": [
+        "t0 attempt 1 stalls",
+        "t60 unresolved",
+        "t70 linearizable read shows expected: inconclusive (R10), no retry",
+        "t90 attempt 1 lands",
+        "next verify sees target: verified (or outcome_unknown at the deadline if it never lands)"
+      ],
+      "commits": 1,
+      "outcome": "verified or outcome_unknown"
+    },
+    {
+      "id": "E1",
+      "title": "value_cas ABA",
+      "mechanism": "value_cas",
+      "fenceQualifies": false,
+      "steps": [
+        "attempt 1 delayed while the value is A",
+        "attempt 2 changes A to B",
+        "an external writer changes B back to A",
+        "attempt 1 checks A and writes B"
+      ],
+      "commits": 2,
+      "outcome": "two commits: why value_cas is never a fence (R3)"
+    },
+    {
+      "id": "E2",
+      "title": "version_cas with the same sequence",
+      "mechanism": "version_cas",
+      "fenceQualifies": true,
+      "steps": [
+        "attempt 1 \"if v=41\" delayed",
+        "attempt 2 commits: v=42",
+        "external change B to A: v=43",
+        "attempt 1 arrives: 43 != 41, refused"
+      ],
+      "commits": 1,
+      "outcome": "one commit"
+    },
+    {
+      "id": "E3",
+      "title": "per-row counter that restarts on re-insert",
+      "mechanism": "per_row_counter_cas",
+      "fenceQualifies": false,
+      "steps": [
+        "v=41",
+        "record deleted and recreated externally; its counter climbs back to 41",
+        "a delayed \"if v=41\" write can commit again"
+      ],
+      "commits": 2,
+      "outcome": "fails R4: not a store_counter, not a fence"
+    },
+    {
+      "id": "E4",
+      "title": "recreate with original-id uniqueness only",
+      "mechanism": "none",
+      "fenceQualifies": false,
+      "steps": [
+        "attempt 1 inserts X",
+        "an external process deletes X",
+        "attempt 2 inserts X again"
+      ],
+      "commits": 2,
+      "outcome": "deliberate deletion undone: uniqueness is not a fence (R6)"
+    },
+    {
+      "id": "E5",
+      "title": "recreate with instruction_marker",
+      "mechanism": "instruction_marker",
+      "fenceQualifies": true,
+      "steps": [
+        "attempt 1 inserts X and marker M in one transaction",
+        "X deleted externally; M stays",
+        "attempt 2 transaction tries to insert M: unique violation",
+        "verify: M present, X missing: diverged (R11)"
+      ],
+      "commits": 1,
+      "outcome": "diverged, no second insert"
+    },
+    {
+      "id": "E6",
+      "title": "recreate key stored on the record",
+      "mechanism": "none",
+      "fenceQualifies": false,
+      "steps": [
+        "attempt 1 inserts X with recreate key K on X",
+        "X deleted: K deleted with it",
+        "attempt 2 inserts X again"
+      ],
+      "commits": 2,
+      "outcome": "same as E4: on-record keys are evidence, not fences"
+    },
+    {
+      "id": "E7",
+      "title": "platform_idempotency inside the window",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": true,
+      "steps": [
+        "R=24h, S=60s, P=120s; attempt 1 lease expires at t0+60s and its request carries not-after t0+60s; it times out",
+        "t10min: conformance-tested linearizable record read shows expected (and a tested linearizable key lookup, if made, finds nothing): retry_ready",
+        "attempt 2 sends the byte-identical saved request with key undo-<project>-<instruction> and its own not-after (its lease expiry)",
+        "platform runs it once, refuses it while attempt 1 is still in flight, or returns the stored result of attempt 1",
+        "stalled attempt 1 arriving at t30min is past its not-after: refused by the platform; a fresh request built by the stalled process carries the same lease-derived not-after and is refused too"
+      ],
+      "commits": 1,
+      "outcome": "one execution"
+    },
+    {
+      "id": "E8",
+      "title": "idempotency window ended",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": false,
+      "steps": [
+        "verify still inconclusive; no further lease can expire by firstSend + R - S - P - max(300 s, 5% of R)",
+        "the fence ends permanently for this instruction",
+        "no automatic or one-click retry; at the deadline: outcome_unknown"
+      ],
+      "commits": 1,
+      "outcome": "outcome_unknown, no retry"
+    },
+    {
+      "id": "E9",
+      "title": "saved request cannot be reproduced",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": false,
+      "steps": [
+        "the connector ledger lost the exact body of attempt 1",
+        "a rebuilt payload under the same key could be refused or replay an unrelated result"
+      ],
+      "commits": 1,
+      "outcome": "fence counts as none for this instruction"
+    },
+    {
+      "id": "E10",
+      "title": "platform without any request deadline",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": false,
+      "steps": [
+        "platform keeps keys 24 h but accepts requests of any age",
+        "a process paused 25 h sends attempt 1 after attempt 2 ran and the key was dropped"
+      ],
+      "commits": 2,
+      "outcome": "second execution: not a fence (R7); such a manifest is refused"
+    },
+    {
+      "id": "E11",
+      "title": "platform key lookup is eventually consistent",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": true,
+      "steps": [
+        "attempt 1 times out",
+        "key-status lookup (eventual) says not found",
+        "no linearizable record read is available"
+      ],
+      "commits": 1,
+      "outcome": "inconclusive: an eventually consistent missing result is not proof; stays unresolved"
+    },
+    {
+      "id": "E12",
+      "title": "definitive refusal on a retry does not loop",
+      "mechanism": "version_cas",
+      "fenceQualifies": true,
+      "steps": [
+        "attempt 1 times out: unresolved",
+        "tested linearizable verify: v=41, expected: retry_ready",
+        "attempt 2 is refused PROTECTED_FIELD (definitive)",
+        "R12a: exactly one verify; tested linearizable read: v=41, expected",
+        "step ends failed with code PROTECTED_FIELD; no attempt 3"
+      ],
+      "commits": 0,
+      "outcome": "failed PROTECTED_FIELD after 2 write attempts"
+    },
+    {
+      "id": "E14",
+      "title": "platform enforces only a request age limit",
+      "mechanism": "platform_idempotency",
+      "fenceQualifies": false,
+      "steps": [
+        "platform refuses requests whose timestamp is more than 15 min old, and keeps keys 24 h",
+        "attempt 1 stalls before sending; attempt 2 runs; the key is retained for 24 h",
+        "after 25 h the stalled attempt-1 process builds a fresh request with a new timestamp",
+        "the request age is 0, the key is gone: the platform runs it again"
+      ],
+      "commits": 2,
+      "outcome": "second execution: request-age expiry and key retention expiry are not proof of non-execution; not a fence (R7, D18)"
+    },
+    {
+      "id": "E13",
+      "title": "connector reports applied without authoritative evidence",
+      "mechanism": "version_cas",
+      "fenceQualifies": true,
+      "steps": [
+        "attempt 1 result: applied, post-read declared linearizable but not conformance-tested",
+        "step verifying: the report is evidence, not proof",
+        "verify reads are also untested: inconclusive each time",
+        "reconcile deadline (from the first write lease) passes"
+      ],
+      "commits": 1,
+      "outcome": "outcome_unknown with code REPORTED_NOT_VERIFIED; shown as connector-reported, never as verified"
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+{
+  "suite": "canonical-json",
+  "protocol": "2.0",
+  "status": "proposed",
+  "source": "reference implementation of 07-auth-signatures-canonical-json-errors.md (scratch, not in the repository)",
+  "description": "RFC 8785 (JCS) canonical form after the UNDO input rules J1–J6. Top-level arrays are allowed here because these are canonical-form vectors, not request bodies. Connectors never have to compute these; the server does.",
+  "digestFormula": "sha256: + lowercase hex of SHA-256 over UTF-8 of \"undo-digest-v2\\n\" + type + \"\\n\" + JCS(value)",
+  "cases": [
+    {
+      "id": "rfc8785-key-order",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"\\u20ac\":\"Euro\",\"\\r\":\"CR\",\"\\ufb33\":\"Hebrew\",\"1\":\"One\",\"\\ud83d\\ude00\":\"Smiley\",\"\\u0080\":\"Ctl\",\"\\u00f6\":\"Latin\"}",
+      "expect": "{\"\\r\":\"CR\",\"1\":\"One\",\"\":\"Ctl\",\"ö\":\"Latin\",\"€\":\"Euro\",\"😀\":\"Smiley\",\"דּ\":\"Hebrew\"}",
+      "note": "RFC 8785 section 3.2.3 sorting example"
+    },
+    {
+      "id": "integer-like-keys-sorted-as-strings",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"10\":\"x\",\"2\":\"y\",\"E\":3,\"e\":2,\"\\u00e9\":1}",
+      "expect": "{\"10\":\"x\",\"2\":\"y\",\"E\":3,\"e\":2,\"é\":1}",
+      "note": "differs from v1 canonicalJson"
+    },
+    {
+      "id": "numbers",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "[4.50,2e-3,0.000001,1e-7,-0,0.1,1.5e-300,123456789012345,9007199254740991,-9007199254740991,3.0]",
+      "expect": "[4.5,0.002,0.000001,1e-7,0,0.1,1.5e-300,123456789012345,9007199254740991,-9007199254740991,3]"
+    },
+    {
+      "id": "escapes",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"s\":\"line\\nbreak \\\"q\\\" \\\\ \\u0007 \\u2028 \\/\"}",
+      "expect": "{\"s\":\"line\\nbreak \\\"q\\\" \\\\ \\u0007   /\"}",
+      "note": "only \" \\ and U+0000-U+001F are escaped; / and U+2028 are written as themselves"
+    },
+    {
+      "id": "unicode-not-normalized",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "[\"\\u00e9\",\"e\\u0301\"]",
+      "expect": "[\"é\",\"é\"]"
+    },
+    {
+      "id": "whitespace-insignificant",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": " { \"b\" : [ 1 , 2 ] , \"a\" : { } } ",
+      "expect": "{\"a\":{},\"b\":[1,2]}"
+    },
+    {
+      "id": "duplicate-key",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"a\":1,\"a\":2}",
+      "expectError": "DUPLICATE_KEY"
+    },
+    {
+      "id": "duplicate-key-after-unescape",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"a\":1,\"\\u0061\":2}",
+      "expectError": "DUPLICATE_KEY"
+    },
+    {
+      "id": "lone-surrogate",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"a\":\"\\ud800\"}",
+      "expectError": "LONE_SURROGATE"
+    },
+    {
+      "id": "integer-above-2^53-1",
+      "fn": "jcs(strictParse(any))",
+      "inputJson": "{\"id\":9007199254740993}",
+      "expectError": "NUMBER_OUT_OF_RANGE"
+    },
+    {
+      "id": "digest-event",
+      "fn": "digest(event)",
+      "input": {
+        "instanceId": "cin_test00000000000000000001",
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "order": {
+          "version": "42"
+        },
+        "before": {
+          "price": 10
+        },
+        "after": {
+          "price": 12
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "status": "COMMITTED",
+        "redactedFields": []
+      },
+      "expect": "sha256:e180d46627909dc9066b0b8f4846b6459db0555936c3900e5dc7e671c426a1eb"
+    },
+    {
+      "id": "digest-event-status-default-applied",
+      "fn": "digest(event)",
+      "input": {
+        "instanceId": "cin_test00000000000000000001",
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "order": {
+          "version": "42"
+        },
+        "before": {
+          "price": 10
+        },
+        "after": {
+          "price": 12
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "redactedFields": []
+      },
+      "note": "status omitted: the default PENDING is applied before hashing, so this equals the digest of the same event with status \"PENDING\"",
+      "expect": "sha256:623c3061a5297d824673bbfed27474437efa7db516c3ca61033ab6876f782c46"
+    },
+    {
+      "id": "digest-event-ignores-source-event-id-and-metadata",
+      "fn": "digest(event)",
+      "input": {
+        "instanceId": "cin_test00000000000000000001",
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "order": {
+          "version": "42"
+        },
+        "before": {
+          "price": 10
+        },
+        "after": {
+          "price": 12
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "status": "COMMITTED",
+        "redactedFields": [],
+        "sourceEventId": "e1",
+        "metadata": {
+          "trace": "t1"
+        }
+      },
+      "expect": "sha256:e180d46627909dc9066b0b8f4846b6459db0555936c3900e5dc7e671c426a1eb"
+    },
+    {
+      "id": "digest-domain-separation",
+      "fn": "digest(instruction) of the same JSON",
+      "input": {
+        "instanceId": "cin_test00000000000000000001",
+        "resource": "product",
+        "resourceId": "p1",
+        "operation": "UPDATE",
+        "capture": "full",
+        "order": {
+          "version": "42"
+        },
+        "before": {
+          "price": 10
+        },
+        "after": {
+          "price": 12
+        },
+        "occurredAt": "2026-12-29T10:00:00.000Z",
+        "status": "COMMITTED",
+        "redactedFields": []
+      },
+      "expect": "sha256:01f5653635157596fb0f343db7f20416024f153a434ca0de7ff0d71f989d51a3",
+      "note": "differs from digest-event"
+    },
+    {
+      "id": "digest-reencoded-same-value",
+      "fn": "digest(event)",
+      "inputJson": "{\"instanceId\":\"cin_test00000000000000000001\",\"resource\":\"product\",\"resourceId\":\"p1\",\"operation\":\"UPDATE\",\"capture\":\"full\",\"order\":{\"version\":\"42\"},\"before\":{\"price\":10},\"after\":{\"price\":12.0},\"occurredAt\":\"2026-12-29T10:00:00.000Z\",\"status\":\"COMMITTED\",\"redactedFields\":[]}",
+      "expect": "sha256:e180d46627909dc9066b0b8f4846b6459db0555936c3900e5dc7e671c426a1eb",
+      "note": "equals digest-event: 12.0 and 12 are the same value"
+    }
+  ],
+  "v1Contrast": {
+    "input": {
+      "2": "y",
+      "10": "x"
+    },
+    "v1CanonicalJson": "{\"2\":\"y\",\"10\":\"x\"}",
+    "v2Jcs": "{\"10\":\"x\",\"2\":\"y\"}"
+  }
+}

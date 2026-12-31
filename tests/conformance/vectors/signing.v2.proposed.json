@@ -1,0 +1,167 @@
+{
+  "suite": "signing",
+  "protocol": "2.0",
+  "status": "proposed",
+  "source": "computed from the definition in docs/protocol/v2/07-auth-signatures-canonical-json-errors.md (no implementation exists)",
+  "description": "Protocol v2 signatures. The protocol version and the instance line are signed, so a header downgrade or a cross-instance replay changes the signature.",
+  "secrets": {
+    "SECRET": "undo_sk_test_0123456789abcdefghijklmnopqrstuv",
+    "WHSEC": "undo_whsec_test_0123456789abcdef"
+  },
+  "stringToSign": {
+    "request": [
+      "undo-request-v2",
+      "METHOD (upper case)",
+      "path with query exactly as sent",
+      "timestamp",
+      "nonce",
+      "protocol",
+      "instance line",
+      "sha256hex(body)"
+    ],
+    "webhook": [
+      "undo-webhook-v2",
+      "deliveryId",
+      "timestamp",
+      "protocol",
+      "projectId",
+      "instanceId",
+      "sha256hex(body)"
+    ],
+    "webhookResponse": [
+      "undo-webhook-response-v2",
+      "deliveryId",
+      "timestamp",
+      "protocol",
+      "instanceId",
+      "sha256hex(body)"
+    ],
+    "joiner": "\n",
+    "prefix": "v2="
+  },
+  "cases": [
+    {
+      "id": "request",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/events",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "2.0",
+        "instance": "cin_test00000000000000000001",
+        "body": "{\"events\":[]}"
+      },
+      "bodySha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "expect": "v2=a4349ec47287f7648e9b0bc0e5c6c95af6a9fc67aad299358b910c91761049e8"
+    },
+    {
+      "id": "request-protocol-header-1.0",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/events",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "1.0",
+        "instance": "cin_test00000000000000000001",
+        "body": "{\"events\":[]}"
+      },
+      "bodySha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "expect": "v2=bcaaed5c815ffcb93585eddd142042e0b7bfd4a100f6262d9b7555729e801036"
+    },
+    {
+      "id": "request-other-instance",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/events",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "2.0",
+        "instance": "cin_test00000000000000000002",
+        "body": "{\"events\":[]}"
+      },
+      "bodySha256": "24de1c4a19c43ad41b013f13dcd858c17b0daa7f33a53f19913e5b11366d1c2e",
+      "expect": "v2=bee7dfc5740a7d86291e277bcf5b3fe27655078b737e19dd5fa5dd4ec86aee7e"
+    },
+    {
+      "id": "register-bootstrap-form",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/connectors/register",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "2.0",
+        "body": "{\"instanceKey\":\"6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10\",\"manifest\":{},\"protocol\":{\"supported\":[\"2.0\"]}}",
+        "instance": "register:6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10"
+      },
+      "bodySha256": "818b25b4bac658ae21dc443b8679141fa78cca628fd3193816b6d8787416ba88",
+      "expect": "v2=de3783a923c191bf00792e7aff2f7da6104f5c939ee35fe104eaeb60a44400ce"
+    },
+    {
+      "id": "register-body-signed-with-cin-form",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/connectors/register",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "2.0",
+        "body": "{\"instanceKey\":\"6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10\",\"manifest\":{},\"protocol\":{\"supported\":[\"2.0\"]}}",
+        "instance": "cin_test00000000000000000001"
+      },
+      "bodySha256": "818b25b4bac658ae21dc443b8679141fa78cca628fd3193816b6d8787416ba88",
+      "expect": "v2=689bc40678983e0d16658bd674df07e2a8aeeb64d15726b3072d73a873252ce0"
+    },
+    {
+      "id": "register-other-instance-key",
+      "fn": "signRequestV2",
+      "input": {
+        "secretRef": "SECRET",
+        "method": "POST",
+        "path": "/api/v2/connectors/register",
+        "timestamp": "1767000000",
+        "nonce": "0123456789abcdef0123456789abcdef",
+        "protocol": "2.0",
+        "body": "{\"instanceKey\":\"6f1c2a9e-4b7d-4c1e-9a55-0d3b8e7f2a10\",\"manifest\":{},\"protocol\":{\"supported\":[\"2.0\"]}}",
+        "instance": "register:00000000-0000-4000-8000-000000000000"
+      },
+      "bodySha256": "818b25b4bac658ae21dc443b8679141fa78cca628fd3193816b6d8787416ba88",
+      "expect": "v2=18d79d0ea7d42bbf190f476b343e3e6ce93a6eadec1c7742bee2dfc076429e1b"
+    },
+    {
+      "id": "webhook",
+      "fn": "signWebhookV2",
+      "input": {
+        "secretRef": "WHSEC",
+        "deliveryId": "dlv_test1",
+        "timestamp": "1767000000",
+        "protocol": "2.0",
+        "projectId": "prj_test1",
+        "instanceId": "cin_test00000000000000000001",
+        "body": "{\"type\":\"restore.requested\",\"deliveryId\":\"dlv_test1\",\"projectId\":\"prj_test1\",\"createdAt\":\"2026-12-29T00:00:00.000Z\"}"
+      },
+      "expect": "v2=b5d066562d17d965302751575fcdee84f44cdccce959529e1da8dfdfc17a6dd6"
+    },
+    {
+      "id": "webhook-response",
+      "fn": "signWebhookResponseV2",
+      "input": {
+        "secretRef": "WHSEC",
+        "deliveryId": "dlv_test1",
+        "timestamp": "1767000005",
+        "protocol": "2.0",
+        "instanceId": "cin_test00000000000000000001",
+        "body": "{\"status\":\"applied\",\"recoveryId\":\"rec_test1\"}"
+      },
+      "expect": "v2=1eb7b61f1459c9f6e2692ba08685c84c7db69c5fc9220920d3301e14ed993555"
+    }
+  ]
+}

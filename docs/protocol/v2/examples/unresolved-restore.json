@@ -1,0 +1,325 @@
+{
+  "title": "Unresolved write with a version_cas fence (timeline A)",
+  "description": "After M6: the product grant here, including its read guarantees, is conformance-tested (testedGrant). With an untested read the same evidence is inconclusive (serverDecisionIfReadUntested). The lease expires without a result. The step becomes unresolved, never queued. Only a linearizable verify showing the precondition version proves not applied; the retry reuses the same versionPre, so the delayed first write cannot also commit.",
+  "validates": [
+    {
+      "schema": "restore-instruction.schema.json",
+      "pointer": "/writeLease",
+      "valid": true
+    },
+    {
+      "schema": "restore-instruction.schema.json",
+      "pointer": "/verifyLease",
+      "valid": true
+    },
+    {
+      "schema": "verify-result.schema.json",
+      "pointer": "/verifyEvidence",
+      "valid": true
+    },
+    {
+      "schema": "restore-result.schema.json",
+      "pointer": "/lateResultOfAttempt1",
+      "valid": true
+    },
+    {
+      "schema": "restore-result.schema.json",
+      "pointer": "/resultOfAttempt2",
+      "valid": true
+    },
+    {
+      "schema": "manifest.schema.json#/$defs/grant",
+      "pointer": "/testedGrant/grant",
+      "valid": true
+    }
+  ],
+  "instructionDigest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+  "testedGrant": {
+    "grant": {
+      "capture": [
+        "full",
+        "after_only"
+      ],
+      "ordering": {
+        "stream": "sequence",
+        "record": "counter"
+      },
+      "versionKind": "store_counter",
+      "read": true,
+      "snapshots": [
+        "point_in_time",
+        "enumeration"
+      ],
+      "reads": {
+        "byId": {
+          "consistency": "linearizable"
+        },
+        "marker": {
+          "consistency": "linearizable"
+        }
+      },
+      "restore": {
+        "fields": "atomic_cas",
+        "recreate": "recreate_supported",
+        "conditionalWrite": "version_cas",
+        "retryFence": {
+          "fields": "version_cas",
+          "recreate": "instruction_marker"
+        },
+        "recreateIdentity": "original_id"
+      },
+      "assurance": {
+        "level": {
+          "fields": "conformance_tested",
+          "recreate": "conformance_tested"
+        },
+        "fence": {
+          "fields": "conformance_tested",
+          "recreate": "conformance_tested"
+        },
+        "version": "conformance_tested",
+        "reads": {
+          "byId": "conformance_tested",
+          "marker": "conformance_tested"
+        },
+        "capture": {
+          "full": "conformance_tested",
+          "after_only": "conformance_tested"
+        },
+        "snapshots": {
+          "point_in_time": "conformance_tested",
+          "enumeration": "conformance_tested"
+        }
+      }
+    },
+    "grantDigest": "sha256:c718932aca3d12b078ac98d5b393548c2022ec51ac847a1400278dca373b42e6"
+  },
+  "writeLease": {
+    "protocol": "2.0",
+    "instructionId": "rin_test00000000000000000001",
+    "recoveryId": "rec_test1",
+    "projectId": "prj_test1",
+    "instanceId": "cin_test00000000000000000001",
+    "group": {
+      "groupId": "rgp_test00000000000000000001",
+      "step": 1,
+      "dependsOn": []
+    },
+    "resource": "product",
+    "resourceId": "p1",
+    "kind": "fields",
+    "level": "atomic_cas",
+    "retryFence": "version_cas",
+    "fenceToken": {
+      "versionPre": "41"
+    },
+    "changes": [
+      {
+        "field": "price",
+        "action": "set",
+        "value": "10.00",
+        "expected": {
+          "exists": true,
+          "value": "12.00"
+        }
+      }
+    ],
+    "obligations": [
+      {
+        "check": "equals_requested",
+        "field": "price",
+        "location": "price"
+      }
+    ],
+    "privatePaths": [],
+    "approvalId": "apr_test1",
+    "policyRevision": 3,
+    "grantDigest": "sha256:c718932aca3d12b078ac98d5b393548c2022ec51ac847a1400278dca373b42e6",
+    "requestedBy": "Requester",
+    "approvedBy": "Approver",
+    "reason": "Wrong price",
+    "deadline": "2026-12-30T10:00:00.000Z",
+    "accepts": {
+      "skippedFields": true,
+      "privateChecks": true,
+      "indeterminate": true
+    },
+    "digest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+    "lease": {
+      "leaseId": "lease_test_000000000001",
+      "expiresAt": "2026-12-29T10:01:00.000Z",
+      "attempt": 1,
+      "mode": "write"
+    }
+  },
+  "verifyLease": {
+    "protocol": "2.0",
+    "instructionId": "rin_test00000000000000000001",
+    "recoveryId": "rec_test1",
+    "projectId": "prj_test1",
+    "instanceId": "cin_test00000000000000000001",
+    "group": {
+      "groupId": "rgp_test00000000000000000001",
+      "step": 1,
+      "dependsOn": []
+    },
+    "resource": "product",
+    "resourceId": "p1",
+    "kind": "fields",
+    "level": "atomic_cas",
+    "retryFence": "version_cas",
+    "fenceToken": {
+      "versionPre": "41"
+    },
+    "changes": [
+      {
+        "field": "price",
+        "action": "set",
+        "value": "10.00",
+        "expected": {
+          "exists": true,
+          "value": "12.00"
+        }
+      }
+    ],
+    "obligations": [
+      {
+        "check": "equals_requested",
+        "field": "price",
+        "location": "price"
+      }
+    ],
+    "privatePaths": [],
+    "approvalId": "apr_test1",
+    "policyRevision": 3,
+    "grantDigest": "sha256:c718932aca3d12b078ac98d5b393548c2022ec51ac847a1400278dca373b42e6",
+    "requestedBy": "Requester",
+    "approvedBy": "Approver",
+    "reason": "Wrong price",
+    "deadline": "2026-12-30T10:00:00.000Z",
+    "accepts": {
+      "skippedFields": true,
+      "privateChecks": true,
+      "indeterminate": true
+    },
+    "digest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+    "lease": {
+      "leaseId": "lease_test_000000000002",
+      "expiresAt": "2026-12-29T10:02:10.000Z",
+      "attempt": 1,
+      "mode": "verify"
+    }
+  },
+  "verifyEvidence": {
+    "leaseId": "lease_test_000000000002",
+    "instructionDigest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+    "attempt": 1,
+    "reads": [
+      {
+        "source": "record",
+        "method": "byId",
+        "consistency": "linearizable",
+        "at": "2026-12-29T10:01:10.000Z",
+        "found": true,
+        "version": "41",
+        "entries": {
+          "price": {
+            "exists": true,
+            "value": "12.00"
+          }
+        }
+      }
+    ],
+    "ledger": {
+      "state": "intent_only"
+    }
+  },
+  "serverDecision": {
+    "outcome": "not_applied",
+    "step": "retry_ready"
+  },
+  "serverDecisionIfReadUntested": {
+    "outcome": "inconclusive",
+    "step": "unresolved"
+  },
+  "timeline": [
+    {
+      "t": 0,
+      "event": "write lease attempt 1; connector sends \"write price=10.00 if version = 41\"; the request stalls"
+    },
+    {
+      "t": 60,
+      "event": "lease expires without a result: step unresolved"
+    },
+    {
+      "t": 70,
+      "event": "verify lease: linearizable read (conformance-tested) version 41, price 12.00 (expected)"
+    },
+    {
+      "t": 70,
+      "event": "server: not_applied (fence version_cas and read both conformance-tested; attempt 1 of 3) -> retry_ready; autoRetry off, approver retries with one click"
+    },
+    {
+      "t": 75,
+      "event": "attempt 2 commits \"if version = 41\": version 42; its result carries a conformance-tested linearizable post-read showing price 10.00 -> verified"
+    },
+    {
+      "t": 90,
+      "event": "stalled attempt 1 reaches the store: version 42 != 41, refused by the store"
+    },
+    {
+      "t": 91,
+      "event": "attempt 1 reports conflict; the step is already verified, so the result gets LEASE_SUPERSEDED"
+    }
+  ],
+  "lateResultOfAttempt1": {
+    "leaseId": "lease_test_000000000001",
+    "instructionDigest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+    "attempt": 1,
+    "result": {
+      "status": "conflict",
+      "code": "CHANGED_DURING_RESTORE",
+      "recoveryId": "rec_test1",
+      "resource": "product",
+      "resourceId": "p1"
+    }
+  },
+  "resultOfAttempt2": {
+    "leaseId": "lease_test_000000000003",
+    "instructionDigest": "sha256:e34720330f064d8da925f13b38c390cdee8ed64ab4de4c0d5fdb7bbf737e7c32",
+    "attempt": 2,
+    "result": {
+      "status": "applied",
+      "recoveryId": "rec_test1",
+      "resource": "product",
+      "resourceId": "p1",
+      "before": {
+        "price": {
+          "exists": true,
+          "value": "12.00"
+        }
+      },
+      "after": {
+        "price": {
+          "exists": true,
+          "value": "10.00"
+        }
+      },
+      "postRead": {
+        "at": "2026-12-29T10:01:15.000Z",
+        "consistency": "linearizable",
+        "version": "42"
+      }
+    }
+  },
+  "resultOfAttempt2Note": "Verified only because the post-read is linearizable and that guarantee is conformance-tested. The applied status alone is connector-reported evidence.",
+  "lateResultResponse": {
+    "success": false,
+    "error": {
+      "code": "LEASE_SUPERSEDED",
+      "message": "This restore step has already been resolved",
+      "requestId": "req_test1"
+    }
+  },
+  "commits": 1
+}
