@@ -1,0 +1,144 @@
+{
+  "$comment": "Answers of POST /projects/:id/credentials/rotate for a legacy key, recorded from the committed implementation c29e02e (before M1 Batch B). tests/api/connector-lifecycle.test.js requires the same answers now.",
+  "answers": {
+    "invalidScopeEmptyConnector": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "Some fields are not valid",
+      "details": [
+        {
+          "location": "body",
+          "field": "scopes.0",
+          "message": "Invalid option: expected one of \"events:write\"|\"restores:handle\"|\"history:read\"|\"restores:request\"|\"restores:approve\"|\"incidents:write\""
+        },
+        {
+          "location": "body",
+          "field": "connectorScopes",
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    "badGraceEmptyScopes": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "Some fields are not valid",
+      "details": [
+        {
+          "location": "body",
+          "field": "graceMinutes",
+          "message": "Too small: expected number to be >=0"
+        },
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        }
+      ]
+    },
+    "hugeGraceEmptyConnector": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "Some fields are not valid",
+      "details": [
+        {
+          "location": "body",
+          "field": "graceMinutes",
+          "message": "Too big: expected number to be <=10080"
+        },
+        {
+          "location": "body",
+          "field": "connectorScopes",
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    "longIdEmptyScopes": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "Some fields are not valid",
+      "details": [
+        {
+          "location": "body",
+          "field": "credentialId",
+          "message": "Too big: expected string to have <=64 characters"
+        },
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        }
+      ]
+    },
+    "foreignProjectEmptyScopes": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "scopes: Choose at least one permission",
+      "details": [
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        }
+      ]
+    },
+    "emptyScopes": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "scopes: Choose at least one permission",
+      "details": [
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        }
+      ]
+    },
+    "emptyConnector": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "connectorScopes: Too small: expected array to have >=1 items",
+      "details": [
+        {
+          "location": "body",
+          "field": "connectorScopes",
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    "bothEmpty": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "Some fields are not valid",
+      "details": [
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        },
+        {
+          "location": "body",
+          "field": "connectorScopes",
+          "message": "Too small: expected array to have >=1 items"
+        }
+      ]
+    },
+    "unknownEmptyScopes": {
+      "status": 400,
+      "code": "VALIDATION_ERROR",
+      "message": "scopes: Choose at least one permission",
+      "details": [
+        {
+          "location": "body",
+          "field": "scopes",
+          "message": "Choose at least one permission"
+        }
+      ]
+    },
+    "exactScopesJunk": {
+      "status": 404,
+      "code": "NOT_FOUND",
+      "message": "API key not found",
+      "details": null
+    }
+  }
+}

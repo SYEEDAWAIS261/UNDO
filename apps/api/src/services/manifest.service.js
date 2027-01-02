@@ -37,3 +37,18 @@ export function assertGrantShape(grant) {
 }
 
 export const MANIFEST_SCHEMA = SCHEMA;
+
+/*
+ * Heartbeat bodies (docs/protocol/v2/08 section 1): protocol/heartbeat.schema.json is a byte-for-byte
+ * copy of docs/protocol/v2/schemas/heartbeat.schema.json, kept identical by a test. It allows codes,
+ * counts, times and the manifest digest only, so a heartbeat can never carry free text.
+ */
+const HEARTBEAT_SCHEMA = JSON.parse(readFileSync(new URL('../protocol/heartbeat.schema.json', import.meta.url), 'utf8'));
+const checkHeartbeat = shared.compileSchema(HEARTBEAT_SCHEMA);
+
+/** Throws 400 VALIDATION_ERROR with the pointer and keyword of the first failure, never the value. */
+export function validateHeartbeat(body) {
+  const failure = checkHeartbeat(body);
+  if (failure) throw new AppError(400, 'VALIDATION_ERROR', 'The heartbeat is not valid', [{ pointer: failure.pointer, problem: failure.keyword }]);
+  return body;
+}

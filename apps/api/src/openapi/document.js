@@ -44,6 +44,19 @@ function manifestComponent() {
   return JSON.parse(text);
 }
 
+/** The heartbeat body, from the byte copy of the approved schema. */
+function heartbeatComponent() {
+  const { $schema: _s, $id: _i, ...schema } = JSON.parse(readFileSync(new URL('../protocol/heartbeat.schema.json', import.meta.url), 'utf8'));
+  return schema;
+}
+/** Path parameters of a v2 route: only installation ids so far. */
+const v2PathParameters = (path) => [...path.matchAll(/:(\w+)/g)].map(([, name]) => ({
+  name, in: 'path', required: true,
+  schema: name === 'instanceId' ? { type: 'string', pattern: '^cin_[a-z0-9]{24}$' } : { type: 'string' },
+  ...(name === 'instanceId' ? { description: 'The installation id; it must equal the signed x-undo-instance header.' } : {}),
+}));
+const jsonBody = (ref) => ({ requestBody: { required: true, content: { 'application/json': { schema: { $ref: ref } } } } });
+
 const V2_ERRORS = 'Errors use the v1 envelope. `details` carries codes and JSON pointers only, never a value from the request.';
 
 /** Protocol v2 operations: served under /api/v2 (a path-level server), signed with protocol v2. */
@@ -60,7 +73,8 @@ function v2Paths(v2Routes) {
       security: [{ signedRequestV2: [] }],
       'x-undo-scopes': describeScopes(route.scopes),
       'x-undo-instance-form': route.instanceForm === 'register' ? 'register:<instanceKey>' : 'cin_<id>',
-      parameters: [],
+      parameters: v2PathParameters(route.path),
+      ...(route.method === 'post' && route.path === '/connectors/:instanceId/heartbeat' ? jsonBody('#/components/schemas/ConnectorHeartbeat') : {}),
       ...(route.method === 'post' && route.path === '/connectors/register' ? {
         requestBody: {
           required: true,
@@ -124,7 +138,7 @@ export function buildOpenApi(routes, { serverUrl = '/api/v1', v2Routes = [] } = 
         signedRequestV2: { type: 'apiKey', in: 'header', name: 'X-Undo-Key', description: 'Protocol v2: a key with mode single_instance or multi_instance, sent with X-Undo-Timestamp, X-Undo-Nonce, X-Undo-Protocol (2.0), X-Undo-Instance and X-Undo-Signature (v2=…). The signed string is undo-request-v2, METHOD, path with query, timestamp, nonce, protocol, instance line and sha256 of the raw body, joined by newlines (docs/protocol/v2/07 section 2).' },
       },
       schemas: {
-        ...(v2Routes.length ? { ConnectorManifest: manifestComponent() } : {}),
+        ...(v2Routes.length ? { ConnectorManifest: manifestComponent(), ConnectorHeartbeat: heartbeatComponent() } : {}),
         Success: { type: 'object', required: ['success', 'data'], properties: { success: { const: true }, data: {}, meta: { type: 'object', description: 'Paging information on list endpoints' } } },
         Error: {
           type: 'object', required: ['success', 'error'],

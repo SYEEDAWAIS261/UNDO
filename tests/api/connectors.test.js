@@ -444,15 +444,19 @@ describe('credential lifecycle', () => {
     const lostKey = newInstanceKey();
     const reg = (await register(api, first, lostKey, manifestA()).expect(200)).body.data;
 
+    // D-B1: a key for a live instance, with or without rekey, needs the same proof as restoring one.
+    for (const body of [{ bindTo: reg.instanceId }, { bindTo: reg.instanceId, rekey: true }]) {
+      const noStepUp = await owner.post(`/projects/${p.id}/credentials`, { name: 'bound', mode: 'single_instance', ...body });
+      expect(noStepUp.status).toBe(403);
+      expect(['TWO_FACTOR_REQUIRED', 'STEP_UP_REQUIRED']).toContain(errorCode(noStepUp));
+    }
+    expect(await ApiCredential.countDocuments({ project: (await instanceDoc(reg.instanceId)).project, name: 'bound' })).toBe(0);
+    await steppedUp(owner);
     const bound = await v2Key(owner, p.id, { bindTo: reg.instanceId });
     expect(bound).toMatchObject({ state: 'bound', instances: [reg.instanceId], bindTo: reg.instanceId });
     await register(api, bound, lostKey, manifestA()).expect(200);
     await self(api, bound, reg.instanceId).expect(200);
 
-    const noStepUp = await owner.post(`/projects/${p.id}/credentials`, { name: 'rekey', mode: 'single_instance', bindTo: reg.instanceId, rekey: true });
-    expect(noStepUp.status).toBe(403);
-    expect(['TWO_FACTOR_REQUIRED', 'STEP_UP_REQUIRED']).toContain(errorCode(noStepUp));
-    await steppedUp(owner);
     const rekey = await v2Key(owner, p.id, { bindTo: reg.instanceId, rekey: true });
     expect(rekey).toMatchObject({ state: 'pending', rekey: true, instances: [] });
     const newKey = newInstanceKey();

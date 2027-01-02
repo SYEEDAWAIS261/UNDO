@@ -14,7 +14,28 @@ const ASSERTIONS = new Set([
   '$defs', '$ref', 'type', 'enum', 'const', 'properties', 'patternProperties', 'additionalProperties', 'required',
   'propertyNames', 'maxProperties', 'minProperties', 'items', 'minItems', 'maxItems', 'uniqueItems', 'contains',
   'minLength', 'maxLength', 'pattern', 'minimum', 'maximum', 'allOf', 'anyOf', 'oneOf', 'not', 'if', 'then', 'else',
+  'format',
 ]);
+
+/*
+ * `format` is asserted, not only annotated: a value the protocol calls a date-time must be one. Only
+ * the formats the protocol schemas use are known; any other fails compilation (fail closed).
+ * date-time is RFC 3339 section 5.6: full date, "T", full time with seconds, optional fraction and a
+ * required offset ("Z" or ±hh:mm), with real calendar days and seconds 00-60 (60 only for 23:59).
+ */
+const DATE_TIME = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(\.\d+)?([Zz]|[+-](\d{2}):(\d{2}))$/;
+function isDateTime(value) {
+  const m = DATE_TIME.exec(value);
+  if (!m) return false;
+  const [year, month, day, hour, minute, second] = m.slice(1, 7).map(Number);
+  const leap = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0;
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31][month - 1];
+  if (!days || day < 1 || day > days || hour > 23 || minute > 59 || second > 60) return false;
+  if (second === 60 && !(hour === 23 && minute === 59)) return false;
+  if (m[9] !== undefined && (Number(m[9]) > 23 || Number(m[10]) > 59)) return false;
+  return true;
+}
+const FORMATS = { 'date-time': isDateTime };
 const TYPES = new Set(['object', 'array', 'string', 'number', 'integer', 'boolean', 'null']);
 
 const segment = (key) => String(key).replace(/~/g, '~0').replace(/\//g, '~1');
@@ -63,6 +84,8 @@ function audit(node, where, patterns) {
       audit(value, at, patterns);
     } else if (key === 'pattern') {
       patterns.set(value, new RegExp(value, 'u'));
+    } else if (key === 'format') {
+      if (!Object.hasOwn(FORMATS, value)) throw new TypeError(`Format "${value}" at ${where} is not supported`);
     } else if (key === 'type') {
       for (const t of [].concat(value)) if (!TYPES.has(t)) throw new TypeError(`Type "${t}" at ${where} is not supported`);
     } else if (key === '$ref' && !value.startsWith('#')) {
@@ -109,6 +132,7 @@ function compileSchema(root) {
       if (schema.minLength !== undefined && length < schema.minLength) return fail('minLength');
       if (schema.maxLength !== undefined && length > schema.maxLength) return fail('maxLength');
       if (schema.pattern !== undefined && !patterns.get(schema.pattern).test(value)) return fail('pattern');
+      if (schema.format !== undefined && !FORMATS[schema.format](value)) return fail('format');
     }
     if (typeof value === 'number') {
       if (schema.minimum !== undefined && value < schema.minimum) return fail('minimum');

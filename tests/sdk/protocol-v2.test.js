@@ -1,7 +1,7 @@
 // Protocol v2 foundation in @undo/shared, checked against the approved M0 golden vectors
 // (tests/conformance/vectors/*.v2.proposed.json). v1 signing and serialization must be unchanged.
 import { createRequire } from 'node:module';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 const s = createRequire(import.meta.url)('@undo/shared');
@@ -126,6 +126,27 @@ describe('schema checker', () => {
     expect(check({ a: ['x', 'x'] })).toEqual({ pointer: '/a/1', keyword: 'uniqueItems' });
     expect(check({ a: [], c: 1 })).toEqual({ pointer: '/c', keyword: 'additionalProperties' });
     expect(check({ a: [], b: 1.5 })).toEqual({ pointer: '/b', keyword: 'type' });
+  });
+
+  it('asserts date-time as RFC 3339 and refuses formats it does not know', () => {
+    expect(() => s.compileSchema({ type: 'string', format: 'email' })).toThrow(/Format "email"/);
+    const check = s.compileSchema({ type: 'string', format: 'date-time' });
+    for (const ok of ['2027-01-02T10:00:00Z', '2027-01-02t10:00:00z', '2027-01-02T10:00:00.123+05:00', '2024-02-29T00:00:00-12:00', '2016-12-31T23:59:60Z']) {
+      expect(check(ok), ok).toBeNull();
+    }
+    for (const bad of ['2027-01-02', '2027-01-02T10:00Z', '2027-01-02T10:00:00', '2027-02-29T00:00:00Z', '2027-13-01T00:00:00Z', '2027-01-32T00:00:00Z',
+      '2027-01-02T24:00:00Z', '2027-01-02T10:60:00Z', '2027-01-02T10:00:60Z', '2027-01-02T10:00:00+24:00', '2027-01-02 10:00:00Z', ' 2027-01-02T10:00:00Z']) {
+      expect(check(bad), bad).toEqual({ pointer: '', keyword: 'format' });
+    }
+    // Only strings are checked, as the specification says; other types are left to `type`.
+    expect(s.compileSchema({ format: 'date-time' })(5)).toBeNull();
+  });
+
+  it('compiles every approved protocol v2 schema', () => {
+    const dir = new URL('../../docs/protocol/v2/schemas/', import.meta.url);
+    const names = readdirSync(dir).filter((n) => n.endsWith('.json'));
+    expect(names).toHaveLength(12);
+    for (const name of names) expect(() => s.compileSchema(JSON.parse(readFileSync(new URL(name, dir), 'utf8'))), name).not.toThrow();
   });
 
   it('counts string length in code points', () => {

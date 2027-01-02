@@ -322,23 +322,48 @@ async function v2CredentialFields(project, input, auth) {
     return { mode: 'single_instance', state: 'pending', instances: [] };
   }
   if (!(await ConnectorInstance.exists({ publicId: input.bindTo, project: project._id, status: 'active' }))) throw notFound('Connector instance');
-  if (input.rekey) await requireFreshStepUp(auth);
+  // A key for a live instance can act for it at once (or, with rekey, replace its instance key): the
+  // same proof as restoring an instance (D-B1).
+  await requireFreshStepUp(auth);
   // Resolved again inside the transaction that creates the key (addV2Credential).
   return { mode: 'single_instance', state: input.rekey ? 'pending' : 'bound', bindToPublicId: input.bindTo, rekey: input.rekey || undefined };
 }
 
-const MAX_ACTIVE_KEYS = 10;
+export const MAX_ACTIVE_KEYS = 10;
+const tooManyKeys = () => conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
+
+/** Keys that can still authenticate: active and not expired (D-B3). Revoked and expired keys do not count. */
+const usableKeys = (project, now) => ({ project: project._id, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
+
+/**
+ * The key cap, decided inside the transaction that adds the key. Writing the project first makes
+ * every other creation or rotation in this project conflict with this one, so two of them can never
+ * both count 9 and both add a tenth. Only this project's requests wait for each other.
+ * `adding` is how many more usable keys the change leaves behind.
+ */
+async function assertKeyRoom(project, session, adding) {
+  await Project.updateOne({ _id: project._id }, { $inc: { revision: 1 } }, { session });
+  const usable = await ApiCredential.countDocuments(usableKeys(project, new Date())).session(session);
+  // A change that adds no usable key (a rotation without grace) is never refused, so a leaked key can
+  // always be replaced at once, even in a project that is over the limit.
+  if (adding > 0 && usable + adding > MAX_ACTIVE_KEYS) throw tooManyKeys();
+  await hook('keyCapAfterCount', { projectId: project._id, usable });
+}
 
 export async function addCredential(project, input, { auth, req }) {
-  if (await ApiCredential.countDocuments({ project: project._id, status: 'active' }) >= MAX_ACTIVE_KEYS) {
-    throw conflict('TOO_MANY_KEYS', `A project can have ${MAX_ACTIVE_KEYS} active keys. Revoke one first`);
-  }
+  // A quick answer before any step-up or transaction; the decision that counts is assertKeyRoom.
+  if (await ApiCredential.countDocuments(usableKeys(project, new Date())) >= MAX_ACTIVE_KEYS) throw tooManyKeys();
   if (input.mode && input.mode !== 'legacy') return addV2Credential(project, input, { auth, req });
   // Without a choice, a new key gets the smallest useful set: recording changes and applying restores.
   const scopes = input.scopes || shared.SCOPE_PRESETS.connector;
   await assertKeyMayApprove(project, scopes, auth);
-  const created = await createCredential(project, { ...input, scopes, createdBy: auth.user._id });
-  await credentialChanged(project, 'credential.created', `New API key "${created.name}"`, created.id, { auth, req, details: { scopes: created.scopes } });
+  const created = await inTransaction(async (session) => {
+    await assertKeyRoom(project, session, 1);
+    const made = await createCredential(project, { ...input, scopes, createdBy: auth.user._id, session });
+    await auditCredentialIn(session, project, 'credential.created', made.id, { auth, req, details: { scopes: made.scopes } });
+    return made;
+  });
+  await notifyCredentialChange(project, `New API key "${created.name}"`, auth);
   return created;
 }
 
@@ -357,7 +382,7 @@ async function assertMultiInstanceAllowed(project, session) {
   await assertPlanFeature(project.organization, 'multiInstanceCredentials', 'Multi-instance connector keys', { session });
 }
 
-/** The audit entry of a v2 key change, written in the transaction that makes the change. */
+/** The audit entry of a key creation, rotation or v2 revocation, written in the transaction that makes the change. */
 async function auditCredentialIn(session, project, action, target, { auth, req, details }) {
   await AuditLog.create([auditEntry({ category: 'security', action, auth, project: project._id, target, details, req })], { session });
   await hook('credentialAfterAudit', { action, target });
@@ -388,6 +413,7 @@ async function addV2Credential(project, input, { auth, req }) {
       v2.instances = v2.state === 'bound' ? [instance._id] : [];
     }
     if (v2.mode === 'multi_instance') await assertMultiInstanceAllowed(project, session);
+    await assertKeyRoom(project, session, 1);
     const made = await createCredential(project, { name: input.name, expiresAt: input.expiresAt, scopes, createdBy: auth.user._id, session, v2 });
     await auditCredentialIn(session, project, 'credential.created', made.id, {
       auth, req, details: { scopes: made.scopes, mode: made.mode, ...(made.bindTo ? { bindTo: made.bindTo } : {}), ...(made.rekey ? { rekey: true } : {}) },
@@ -402,11 +428,38 @@ async function addV2Credential(project, input, { auth, req }) {
  * Creates a replacement key. The old one keeps working for `graceMinutes`, so applications can be
  * updated without downtime. Zero stops it immediately.
  */
-export async function rotateCredential(project, { credentialId, graceMinutes, scopes }, { auth, req }) {
+const expiredKey = () => conflict('CREDENTIAL_EXPIRED', 'This key has expired and cannot be replaced. Create a new key instead');
+
+/**
+ * The expiry a replacement inherits: the old key's own, never the end of a grace period. A legacy key
+ * that was already rotated carries its grace end in expiresAt, so its first replacement, which
+ * inherited the original expiry, says what that was.
+ */
+async function inheritedExpiry(old, session) {
+  // Follow first replacements: each one inherited the original expiry, and only a key that was
+  // rotated itself carries a grace end. The first one that was never rotated holds the original.
+  let key = old;
+  for (let depth = 0; depth < 100; depth += 1) {
+    const first = await ApiCredential.findOne({ rotatedFrom: key.publicId, project: old.project }).sort({ createdAt: 1, _id: 1 }).select('publicId expiresAt').session(session).lean();
+    if (!first) return key.expiresAt || undefined;
+    key = first;
+  }
+  return key.expiresAt || undefined;
+}
+
+/**
+ * Replacement rules for every mode (D-B3, L3): an expired key is not replaced; the replacement keeps
+ * the old key's expiry; and while a grace period keeps the old key usable, the pair needs room under
+ * the key cap. With no grace the old key stops as the replacement starts, so the count is unchanged.
+ */
+export async function rotateCredential(project, { credentialId, graceMinutes, scopes, connectorScopes, exactScopes = false }, { auth, req }) {
   const old = await ApiCredential.findOne({ publicId: credentialId, project: project._id });
   if (!old) throw notFound('API key');
   if (old.status !== 'active') throw conflict('CREDENTIAL_REVOKED', 'This key is already revoked');
-  if (old.mode) return rotateV2Credential(project, old, { graceMinutes, scopes }, { auth, req });
+  if (old.expiresAt && old.expiresAt <= new Date()) throw expiredKey();
+  if (old.mode) return rotateV2Credential(project, old, { graceMinutes, scopes, connectorScopes, exactScopes }, { auth, req });
+  // A legacy key answers exactly as before protocol v2: anything in connectorScopes is a widening.
+  if (connectorScopes) scopes = [...(scopes || []), ...connectorScopes];
   // A replacement keeps the old key's scopes or fewer, never more. A key from before scopes holds all
   // of them, so its replacement can keep all of them, now as an explicit list.
   const held = effectiveScopes(old);
@@ -415,17 +468,28 @@ export async function rotateCredential(project, { credentialId, graceMinutes, sc
     throw unprocessable('SCOPE_WIDENING', `A replacement key can keep or drop permissions, never add them. The old key does not have: ${added.join(', ')}. Create a new key instead`, { added });
   }
   await assertKeyMayApprove(project, scopes || held, auth);
-  const created = await createCredential(project, { name: old.name, createdBy: auth.user._id, rotatedFrom: old.publicId, scopes: scopes || held });
-  if (graceMinutes > 0) {
-    const end = new Date(Date.now() + graceMinutes * 60_000);
-    if (!old.expiresAt || old.expiresAt > end) old.expiresAt = end;
-  } else {
-    old.status = 'revoked';
-    old.revokedAt = new Date();
-  }
-  await old.save();
-  await credentialChanged(project, 'credential.rotated', `API key "${old.name}" was rotated`, old.publicId, { auth, req, details: { scopes: created.scopes, previousScopes: held, replacement: created.id } });
-  return { credential: created, previous: serializeCredential(old) };
+  const { created, previous } = await inTransaction(async (session) => {
+    const now = new Date();
+    await assertKeyRoom(project, session, graceMinutes > 0 ? 1 : 0);
+    // Read again in this transaction: the key must still be usable now.
+    const current = await ApiCredential.findOne({ _id: old._id, status: 'active' }).session(session);
+    if (!current) throw conflict('CREDENTIAL_REVOKED', 'This key is already revoked');
+    if (current.expiresAt && current.expiresAt <= now) throw expiredKey();
+    const expiresAt = await inheritedExpiry(current, session);
+    const made = await createCredential(project, { name: current.name, expiresAt, createdBy: auth.user._id, rotatedFrom: current.publicId, scopes: scopes || held, session });
+    if (graceMinutes > 0) {
+      const end = new Date(now.getTime() + graceMinutes * 60_000);
+      if (!current.expiresAt || current.expiresAt > end) current.expiresAt = end;
+    } else {
+      current.status = 'revoked';
+      current.revokedAt = now;
+    }
+    await current.save({ session });
+    await auditCredentialIn(session, project, 'credential.rotated', current.publicId, { auth, req, details: { scopes: made.scopes, previousScopes: held, replacement: made.id } });
+    return { created: made, previous: current };
+  });
+  await notifyCredentialChange(project, `API key "${old.name}" was rotated`, auth);
+  return { credential: created, previous: serializeCredential(previous) };
 }
 
 /**
@@ -434,8 +498,20 @@ export async function rotateCredential(project, { credentialId, graceMinutes, sc
  * its instances but never bind a new one, so the copy is complete and the pair never holds more
  * than the mode allows. An unused rekey moves to the replacement; it is never usable twice.
  */
-async function rotateV2Credential(project, old, { graceMinutes, scopes }, { auth, req }) {
+async function rotateV2Credential(project, old, { graceMinutes, scopes: v1Scopes, connectorScopes, exactScopes }, { auth, req }) {
   const held = effectiveScopes(old);
+  // `scopes` names v1 scopes and `connectorScopes` the v2-only ones. A list left out keeps what the old
+  // key holds of that kind, so narrowing one never silently drops the other (L4); with exactScopes
+  // the lists sent are the whole new set and a kind left out is dropped.
+  const v2Only = new Set(shared.V2_ONLY_SCOPES);
+  const kept = (list, ofKind) => list ?? (exactScopes ? [] : held.filter(ofKind));
+  const scopes = !exactScopes && v1Scopes === undefined && connectorScopes === undefined ? undefined : [
+    ...kept(v1Scopes, (s) => !v2Only.has(s)),
+    ...kept(connectorScopes, (s) => v2Only.has(s)),
+  ];
+  if (scopes && !scopes.length) {
+    throw badRequest('VALIDATION_ERROR', 'scopes: Keep at least one permission', [{ location: 'body', field: 'scopes', message: 'Keep at least one permission' }]);
+  }
   const added = (scopes || held).filter((s) => !held.includes(s));
   if (added.length) {
     throw unprocessable('SCOPE_WIDENING', `A replacement key can keep or drop permissions, never add them. The old key does not have: ${added.join(', ')}. Create a new key instead`, { added });
@@ -446,17 +522,20 @@ async function rotateV2Credential(project, old, { graceMinutes, scopes }, { auth
   const now = new Date();
   const created = await inTransaction(async (session) => {
     if (old.mode === 'multi_instance') await assertMultiInstanceAllowed(project, session);
+    await assertKeyRoom(project, session, graceMinutes > 0 ? 1 : 0);
     const before = await ApiCredential.findOneAndUpdate(
       { _id: old._id, status: 'active', replacedAt: { $exists: false } },
       { $set: { replacedAt: now }, $unset: { rekey: '' } },
       { returnDocument: 'before', session },
     );
     if (!before) throw conflict('CREDENTIAL_REPLACED', 'This key was already replaced or revoked. Rotate its replacement instead');
+    if (before.expiresAt && before.expiresAt <= now) throw expiredKey();
     const v2 = {
       mode: before.mode, state: before.state, instances: [...(before.instances || [])], bindTo: before.bindTo, rekey: before.rekey,
       instanceLimit: before.instanceLimit, connectorIds: before.connectorIds ? [...before.connectorIds] : undefined,
     };
-    const replacement = await createCredential(project, { name: before.name, createdBy: auth.user._id, rotatedFrom: before.publicId, scopes: scopes || held, session, v2 });
+    // A v2 key is replaced once (replacedAt), so its expiresAt is still its own.
+    const replacement = await createCredential(project, { name: before.name, expiresAt: before.expiresAt || undefined, createdBy: auth.user._id, rotatedFrom: before.publicId, scopes: scopes || held, session, v2 });
     const end = graceMinutes > 0 ? new Date(now.getTime() + graceMinutes * 60_000) : null;
     const update = end
       ? { $set: { expiresAt: before.expiresAt && before.expiresAt < end ? before.expiresAt : end } }

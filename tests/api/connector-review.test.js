@@ -51,21 +51,34 @@ function barrier() {
     fn: async (context) => { seen.push(context); if (used) return; used = true; reached(context); await released; },
   };
 }
+/** 'pending' when `promise` has not settled after `ms`. */
+const stillPending = (promise, ms) => Promise.race([promise.then(() => 'settled', () => 'settled'), new Promise((r) => { setTimeout(() => r('pending'), ms); })]);
 /** Starts a supertest request now (supertest is lazy until awaited). */
 const start = (request) => new Promise((resolve, reject) => { request.end((err, res) => (err && !res ? reject(err) : resolve(res))); });
 
 describe('F11 and C1: policy revision safety without a shared lock document (deterministic)', () => {
-  it('order 1: the policy change commits while a registration holds an older revision; the registration repairs its grants', async () => {
+  // A re-registration of an existing instance writes nothing a policy change writes, so it can commit
+  // grants of a replaced revision: these two tests drive that race. (A new instance writes the
+  // project, so it conflicts instead: see the two tests after them.)
+  it('order 1: the policy change commits while a re-registration holds an older revision; the registration repairs its grants', async () => {
     const p = await fresh();
     const key = await v2Key(owner, p.id);
+    const ik = newInstanceKey();
+    await register(api, key, ik, manifestA()).expect(200);
     const b = barrier();
     testHooks.registrationAfterPolicyRead = b.fn;
-    const pending = start(register(api, key, newInstanceKey(), manifestA()));
+    const pending = start(register(api, key, ik, manifestA()));
     const at = await b.arrived;
     expect(at.policyRevision).toBe(1); // the registration has read revision 1
-    await owner.patch(`/projects/${p.id}/connector-policy`, { restore: { maxLevel: 'checked_write' } }).expect(200);
+    // The policy change commits, then waits before its sweep, so the sweep cannot be what repairs this.
+    const sweep = barrier();
+    testHooks.policyBeforeSweep = sweep.fn;
+    const policy = start(owner.patch(`/projects/${p.id}/connector-policy`, { restore: { maxLevel: 'checked_write' } }));
+    expect((await sweep.arrived).revision).toBe(2);
     b.release();
     const res = await pending;
+    sweep.release();
+    expect((await policy).status).toBe(200);
     expect(res.status).toBe(200);
     // One pass through the transaction: the repair came from the post-commit check, not from a retry
     // that happened to re-read the new revision.
@@ -80,14 +93,16 @@ describe('F11 and C1: policy revision safety without a shared lock document (det
     await connectors.requireGrant(instance, 'product', 'restore.fields');
   });
 
-  it('order 2: a registration commits inside a policy change it cannot see; the policy change sweeps it', async () => {
+  it('order 2: a re-registration commits inside a policy change it cannot see; the policy change sweeps it', async () => {
     const p = await fresh();
     const key = await v2Key(owner, p.id);
+    const ik = newInstanceKey();
+    await register(api, key, ik, manifestA()).expect(200);
     const b = barrier();
     testHooks.policyBeforeCommit = b.fn;
     const pendingPolicy = start(owner.patch(`/projects/${p.id}/connector-policy`, { restore: { maxLevel: 'checked_write' } }));
     expect((await b.arrived).revision).toBe(2); // the policy transaction is open, revision 2 uncommitted
-    const reg = (await register(api, key, newInstanceKey(), manifestA()).expect(200)).body.data;
+    const reg = (await register(api, key, ik, manifestA()).expect(200)).body.data;
     expect(reg.policyRevision).toBe(1); // registered and committed under revision 1, inside the window
     b.release();
     expect((await pendingPolicy).status).toBe(200);
@@ -97,16 +112,52 @@ describe('F11 and C1: policy revision safety without a shared lock document (det
     expect((await self(api, key, reg.instanceId).expect(200)).body.data.grantDigests).toEqual(expected.grantDigests);
   });
 
-  it('registrations never wait on one another: one holds its transaction open while another completes', async () => {
+  it('a new instance registered while a policy change is open waits for it, then registers under the new revision', async () => {
     const p = await fresh();
-    const [a, b2] = await Promise.all([v2Key(owner, p.id), v2Key(owner, p.id)]);
+    const key = await v2Key(owner, p.id);
+    const b = barrier();
+    testHooks.policyBeforeCommit = b.fn;
+    const pendingPolicy = start(owner.patch(`/projects/${p.id}/connector-policy`, { restore: { maxLevel: 'checked_write' } }));
+    await b.arrived;
+    const reg = start(register(api, key, newInstanceKey(), manifestA()));
+    expect(await stillPending(reg, 1500)).toBe('pending');
+    b.release();
+    expect((await pendingPolicy).status).toBe(200);
+    const res = await reg;
+    expect(res.status).toBe(200);
+    expect(res.body.data.policyRevision).toBe(2);
+    expect(res.body.data.grantDigests).toEqual(computeGrants(manifestA(), policyAt({ restore: { maxLevel: 'checked_write' } })).grantDigests);
+  });
+
+  it('a new instance whose transaction read an older revision retries and registers under the new one', async () => {
+    const p = await fresh();
+    const key = await v2Key(owner, p.id);
     const b = barrier();
     testHooks.registrationAfterPolicyRead = b.fn;
-    const held = start(register(api, a, newInstanceKey(), manifestA()));
+    const pending = start(register(api, key, newInstanceKey(), manifestA()));
+    expect((await b.arrived).policyRevision).toBe(1);
+    await owner.patch(`/projects/${p.id}/connector-policy`, { restore: { maxLevel: 'checked_write' } }).expect(200);
+    b.release();
+    const res = await pending;
+    expect(res.status).toBe(200);
+    expect(b.seen).toHaveLength(2); // its project write conflicted: the retry read revision 2
+    expect(b.seen[1].policyRevision).toBe(2);
+    expect(res.body.data.policyRevision).toBe(2);
+  });
+
+  it('re-registrations never wait on one another: one holds its transaction open while another completes', async () => {
+    const p = await fresh();
+    const [a, b2] = await Promise.all([v2Key(owner, p.id), v2Key(owner, p.id)]);
+    const [ia, ib] = [newInstanceKey(), newInstanceKey()];
+    await register(api, a, ia, manifestA()).expect(200);
+    await register(api, b2, ib, manifestA()).expect(200);
+    const b = barrier();
+    testHooks.registrationAfterPolicyRead = b.fn;
+    const held = start(register(api, a, ia, manifestA()));
     await b.arrived;
-    // With a shared document written by every registration, this one could not commit while the
-    // other transaction is open. Here it completes at once.
-    const other = await register(api, b2, newInstanceKey(), manifestA());
+    // A re-registration writes only its own key, instance and resources: with a shared document
+    // written by every registration, this one could not commit while the other transaction is open.
+    const other = await register(api, b2, ib, manifestA());
     expect(other.status).toBe(200);
     b.release();
     expect((await held).status).toBe(200);

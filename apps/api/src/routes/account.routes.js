@@ -2,10 +2,10 @@ import * as v from '../validators/common.js';
 import { reply } from '../utils/route.js';
 import { env } from '../config/env.js';
 import { authLimiter } from '../middleware/limits.js';
-import { ContactMessage, EmailMessage, PlatformSetting, Subscription } from '../models/index.js';
+import { AuditLog, ContactMessage, EmailMessage, PlatformSetting, Subscription } from '../models/index.js';
 import { projectScope } from '../services/access.service.js';
 import { analytics, dashboard } from '../services/analytics.service.js';
-import { audit } from '../services/audit.service.js';
+import { auditEntry } from '../services/audit.service.js';
 import { sendEmail } from '../services/email.service.js';
 import * as notifications from '../services/notification.service.js';
 import { getPlan, listPlans, serializePlan } from '../services/plan.service.js';
@@ -70,7 +70,7 @@ export const accountRoutes = [
   },
   {
     method: 'post', path: '/billing/plan', auth: 'user', tag: 'Billing', summary: 'Switch plan (development mode only)', body: z.object({ organizationId: z.string().max(64), planKey: z.string().max(40) }),
-    description: 'No payment provider is connected. In production this returns 501 and changes nothing.',
+    description: 'No payment provider is connected. In production this returns 501 and changes nothing. Switching to the plan the organization already has changes nothing and records nothing.',
     handler: async ({ auth, body, req }) => {
       const { organization } = await requireOrganization(auth, body.organizationId, { ownerOnly: true });
       if (billingMode() !== 'development') throw new AppError(501, 'BILLING_NOT_CONFIGURED', 'Online payments are not available yet. Contact us to change your plan');
@@ -78,14 +78,20 @@ export const accountRoutes = [
       if (plan.key !== body.planKey) throw notFound('Plan');
       const { projects } = await organizationUsage(organization);
       if (plan.limits.projects !== null && projects > plan.limits.projects) throw badRequest('TOO_MANY_PROJECTS', `The ${plan.name} plan allows ${plan.limits.projects}, and you have ${projects} projects. Delete some first`);
-      // The switch and its entitlement writes commit together (entitlement.service.js).
+      // The switch, its entitlement writes and its audit entry commit together (entitlement.service.js):
+      // a retried transaction writes them again from fresh reads, and an unconfirmed commit is never
+      // run twice, so the entry exists exactly when the switch does. Switching to the plan already held
+      // changes nothing and records nothing, so a client repeating the request adds no second entry.
       await inTransaction(async (session) => {
+        const current = await Subscription.findOne({ organization: organization._id }).session(session).lean();
+        const from = current?.planKey || 'free';
+        if (current && from === plan.key) return;
         await Subscription.updateOne({ organization: organization._id }, { planKey: plan.key, provider: 'none', changedAt: new Date() }, { upsert: true, session });
         await touchPlan(plan.key, session);
         await touchEntitlement([organization._id], session);
+        await AuditLog.create([auditEntry({ action: 'billing.plan_changed', auth, organization: organization._id, target: plan.key, details: { from }, req })], { session });
         await hook('entitlementBeforeCommit', { organizationId: organization._id, planKey: plan.key });
       });
-      await audit({ action: 'billing.plan_changed', auth, organization: organization._id, target: plan.key, req });
       return { planKey: plan.key, charged: false };
     },
   },

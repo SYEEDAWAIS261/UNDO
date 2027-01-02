@@ -1,6 +1,6 @@
 import shared from '@undo/shared';
 import { ApiCredential, AuditLog, ConnectorInstance, ConnectorResource, Project } from '../models/index.js';
-import { inTransaction } from '../config/database.js';
+import { BOOKKEEPING_WRITE, inTransaction } from '../config/database.js';
 import { AppError, badRequest, conflict, forbidden, notFound } from '../utils/errors.js';
 import { logger } from '../config/logger.js';
 import { hook } from '../utils/test-hooks.js';
@@ -10,7 +10,7 @@ import { auditEntry } from './audit.service.js';
 /** Written in the transaction of the change it records, so it exists exactly when the change does. */
 const auditIn = (session, entry) => AuditLog.create([auditEntry(entry)], { session });
 import { computeGrants, effectivePolicy, isGranted, policyRevisionOf } from './grant.service.js';
-import { assertGrantShape, validateManifest } from './manifest.service.js';
+import { assertGrantShape, validateHeartbeat, validateManifest } from './manifest.service.js';
 import { SUPPORTED_PROTOCOLS } from './signature.service.js';
 
 /*
@@ -106,7 +106,10 @@ async function reconcileAfterRegistration(projectId, result) {
   return result;
 }
 
-/** Serializes a multi_instance decision with any connector policy change of the project (L1). */
+/**
+ * A write every new instance makes on its project: it serializes a multi_instance decision with any
+ * connector policy change (L1), and any new instance with a deletion or suspension of the project.
+ */
 export const touchConnectorPolicy = (projectId, session) => Project.updateOne({ _id: projectId }, { $inc: { connectorPolicyChecks: 1 } }, { session });
 
 /** The policy block of a registration response. */
@@ -141,6 +144,14 @@ export async function recomputeInstance(projectId, instancePublicId) {
 async function registerOnce({ auth, instanceKey, manifest, manifestJson, manifestDigest, protocol, session, req }) {
   const now = new Date();
   const project = await Project.findById(auth.project._id).session(session);
+  // Read in this transaction's snapshot: a project deleted or suspended since authentication gets no
+  // registration. A new instance also writes the project (below), so a deletion or suspension that
+  // commits after this read conflicts with it: no instance is ever created in such a project. A
+  // re-registration, bind or rekey of an existing instance does not write the project, so that
+  // steady-state registrations never contend on it; one that overlaps a deletion or suspension may
+  // still commit, changes only that instance, and every later request is refused at authentication.
+  if (!project || project.deletedAt) throw new AppError(401, 'PROJECT_DELETED', 'The project for this key no longer exists');
+  if (project.status === 'suspended') throw forbidden('This project is suspended. Contact support', 'PROJECT_SUSPENDED');
   const credential = await ApiCredential.findById(auth.credential._id).session(session);
   if (!credential || credential.status !== 'active' || (credential.expiresAt && credential.expiresAt <= now)) throw keyUnusable();
   const connectorId = manifest.connector.id;
@@ -176,6 +187,7 @@ async function registerOnce({ auth, instanceKey, manifest, manifestJson, manifes
       await bindSingle(credential, instance, { session, clearRekey: true, requireRekey: true });
       event = 'credential.rekeyed';
     } else {
+      await touchConnectorPolicy(project._id, session);
       instance = await createInstance({ project, instanceKey, manifest, manifestJson, manifestDigest, protocol, policyRevision, now, session });
       await bindSingle(credential, instance, { session });
       event = 'connector.registered';
@@ -293,8 +305,21 @@ async function saveGrants({ project, instance, manifest, manifestDigest, granted
 export async function instanceGrants(instance) {
   const project = await Project.findById(instance.project).select('policyRevision').lean();
   if (instance.policyRevision !== policyRevisionOf(project)) {
-    await recomputeInstance(instance.project, instance.publicId);
+    try {
+      await recomputeInstance(instance.project, instance.publicId);
+    } catch (err) {
+      // Fail closed with a code: stale grants are never shown as current. A coded error (the database
+      // unavailable, a write not confirmed) is passed on as it is; anything else becomes a retryable 503.
+      if (err instanceof AppError) throw err;
+      logger.error({ err, instance: instance.publicId }, 'Could not recompute stale connector grants for /self');
+      throw new AppError(503, 'SERVER_BUSY', 'The grants of this connector instance could not be brought up to date. Try again in a moment');
+    }
     instance = await ConnectorInstance.findById(instance._id);
+    if (!instance || instance.status !== 'active') throw revoked();
+    const current = await Project.findById(instance.project).select('policyRevision').lean();
+    if (instance.policyRevision !== policyRevisionOf(current)) {
+      throw new AppError(503, 'SERVER_BUSY', 'The connector policy is changing. Try again in a moment');
+    }
   }
   const rows = await ConnectorResource.find({ instance: instance._id, status: 'active' }).sort({ resource: 1 }).lean();
   return {
@@ -349,7 +374,58 @@ export async function requireGrant(instance, resource, capability) {
 
 // ------------------------------------------------------------ dashboard
 
-export const serializeInstance = (instance, { resources = [], credentials = [] } = {}) => ({
+// ------------------------------------------------------------ health (08 sections 1 and 2)
+
+/** A heartbeat is missed after this many intervals without one (08 section 2). */
+export const STALE_AFTER_INTERVALS = 3;
+
+/**
+ * The health of an instance, derived when it is read and never stored, so it is always current and
+ * always the same for the same inputs. `now` in milliseconds. The first state that applies wins:
+ *   revoked        the instance was revoked
+ *   no_credential  no active, unexpired key holds it
+ *   unknown        no heartbeat from a key that holds it now (D-B4): none was ever recorded, or the
+ *                  last one came from a key that was revoked, expired, replaced or lost the instance
+ *                  since, so a later key never inherits it
+ *   stale          more than 3 heartbeat intervals since the last one (exactly 3 is not yet stale)
+ *   drifted        the last heartbeat, sent after the last registration, echoed another manifest digest
+ *   degraded       the last heartbeat reported `degraded`
+ *   healthy        none of the above
+ * States that need later milestones (stream_gap, derived degraded, incompatible) are not computed yet.
+ */
+/** The stored heartbeat when it counts: sent by a key among `holders` (usable keys that hold the instance now). */
+export const currentHeartbeat = (instance, holders) => {
+  const beat = instance.heartbeat;
+  return beat?.at && beat.credential && holders.includes(String(beat.credential)) ? beat : null;
+};
+
+export function instanceHealth(instance, { now, heartbeatSeconds, holders }) {
+  if (instance.status === 'revoked') return 'revoked';
+  if (!holders.length) return 'no_credential';
+  const beat = currentHeartbeat(instance, holders);
+  if (!beat) return 'unknown';
+  if (now - new Date(beat.at).getTime() > STALE_AFTER_INTERVALS * heartbeatSeconds * 1000) return 'stale';
+  if (new Date(beat.at) >= new Date(instance.lastRegisteredAt) && beat.manifestDigest !== instance.manifestDigest) return 'drifted';
+  if (beat.status === 'degraded') return 'degraded';
+  return 'healthy';
+}
+
+/** Codes and counts of the last heartbeat, for the dashboard. Never free text: nothing else is stored. */
+const serializeHeartbeat = (beat) => (beat?.at ? {
+  at: beat.at, status: beat.status, manifestDigest: beat.manifestDigest,
+  pendingEvents: beat.pendingEvents ?? null, oldestPendingSeconds: beat.oldestPendingSeconds ?? null, lastEventAt: beat.lastEventAt || null,
+  errors: (beat.errorCounts || []).map((e) => ({ code: e.code, count: e.count })), codes: [...(beat.codes || [])],
+} : null);
+
+export const serializeInstance = (instance, { resources = [], credentials = [], now = Date.now(), heartbeatSeconds = 60 } = {}) => {
+  const holders = credentials.map((c) => String(c._id));
+  // A heartbeat that no longer counts (its key stopped working or lost the instance) is not shown:
+  // its counts would contradict the health it no longer affects.
+  const beat = currentHeartbeat(instance, holders);
+  return serializeCurrent(instance, { resources, credentials, now, heartbeatSeconds, holders, beat });
+};
+
+const serializeCurrent = (instance, { resources, credentials, now, heartbeatSeconds, holders, beat }) => ({
   id: instance.publicId,
   connectorId: instance.connectorId,
   connectorVersion: instance.connectorVersion,
@@ -359,6 +435,14 @@ export const serializeInstance = (instance, { resources = [], credentials = [] }
   status: instance.status,
   // 08: an instance whose keys were all revoked stays, with health no_credential.
   credential: credentials.length ? 'ok' : 'no_credential',
+  health: instanceHealth(instance, { now, heartbeatSeconds, holders }),
+  heartbeat: serializeHeartbeat(beat),
+  /** Heartbeats recorded in all; shown by the dashboard only beside a heartbeat that counts. */
+  heartbeats: instance.heartbeats || 0,
+  /** The most recent sign of life: the last heartbeat that counts, or the last registration. */
+  lastSeenAt: [beat?.at, instance.lastRegisteredAt].filter(Boolean).map((d) => new Date(d)).sort((a, b) => b - a)[0] || null,
+  // How many usable keys hold it, by mode; never which ones (their ids stay on the keys page).
+  heldBy: { single_instance: credentials.filter((c) => c.mode === 'single_instance').length, multi_instance: credentials.filter((c) => c.mode === 'multi_instance').length },
   manifestDigest: instance.manifestDigest,
   policyRevision: instance.policyRevision,
   registrations: instance.registrations,
@@ -372,17 +456,54 @@ export const serializeInstance = (instance, { resources = [], credentials = [] }
   })),
 });
 
-export async function listInstances(project) {
-  const instances = await ConnectorInstance.find({ project: project._id }).sort({ registeredAt: -1 }).lean();
+export const INSTANCE_PAGE_LIMIT = 100;
+
+/** The given instances with their resources, keys and health. One query each for resources and keys. */
+async function withDetails(project, instances) {
   const ids = instances.map((i) => i._id);
+  const now = Date.now();
+  const { heartbeatSeconds } = effectivePolicy(project);
   const [resources, credentials] = await Promise.all([
     ConnectorResource.find({ instance: { $in: ids } }).sort({ resource: 1 }).lean(),
-    ApiCredential.find({ project: project._id, instances: { $in: ids }, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }).select('publicId instances').lean(),
+    ApiCredential.find({ project: project._id, instances: { $in: ids }, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date(now) } }] }).select('publicId instances mode').lean(),
   ]);
   return instances.map((i) => serializeInstance(i, {
+    now, heartbeatSeconds,
     resources: resources.filter((r) => r.instance.equals(i._id)),
     credentials: credentials.filter((c) => c.instances.some((id) => id.equals(i._id))),
   }));
+}
+
+/**
+ * One page of a project's instances, newest first, with a count per health state over all of them.
+ * The counts are computed from a projection of every instance (at most a few thousand per project:
+ * ten keys, multi-instance keys capped at 100 instances each, plus revoked ones).
+ */
+export async function listInstances(project, { page = 1, limit = 50 } = {}) {
+  const [instances, total, all] = await Promise.all([
+    ConnectorInstance.find({ project: project._id }).sort({ registeredAt: -1, _id: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+    ConnectorInstance.countDocuments({ project: project._id }),
+    ConnectorInstance.find({ project: project._id }).select('status heartbeat lastRegisteredAt manifestDigest').lean(),
+  ]);
+  // Usable keys by the instance they hold: at most ten keys, so at most about a thousand entries.
+  const holdersOf = new Map();
+  for (const c of await ApiCredential.find({
+    project: project._id, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }], 'instances.0': { $exists: true },
+  }).select('instances').lean()) {
+    for (const id of c.instances) holdersOf.set(String(id), [...(holdersOf.get(String(id)) || []), String(c._id)]);
+  }
+  const now = Date.now();
+  const { heartbeatSeconds } = effectivePolicy(project);
+  const health = Object.fromEntries(HEALTH_STATES.map((h) => [h, 0]));
+  for (const i of all) health[instanceHealth(i, { now, heartbeatSeconds, holders: holdersOf.get(String(i._id)) || [] })] += 1;
+  return { instances: await withDetails(project, instances), page, limit, total, health };
+}
+
+export const HEALTH_STATES = Object.freeze(['healthy', 'degraded', 'stale', 'drifted', 'no_credential', 'revoked', 'unknown']);
+
+async function instanceDetails(project, publicId) {
+  const instance = await ConnectorInstance.findOne({ project: project._id, publicId }).lean();
+  return instance ? (await withDetails(project, [instance]))[0] : null;
 }
 
 /**
@@ -395,7 +516,8 @@ export async function setInstanceStatus(project, instanceId, status, { auth, req
   const instance = await inTransaction(async (session) => {
     const found = await ConnectorInstance.findOneAndUpdate(
       { publicId: instanceId, project: project._id, status: status === 'revoked' ? 'active' : 'revoked' },
-      status === 'revoked' ? { $set: { status, revokedAt: now } } : { $set: { status }, $unset: { revokedAt: '' } },
+      // A revocation also clears the last heartbeat: after a restore, only a new one counts.
+      status === 'revoked' ? { $set: { status, revokedAt: now }, $unset: { heartbeat: '' } } : { $set: { status }, $unset: { revokedAt: '' } },
       { returnDocument: 'after', session },
     );
     if (!found) return null;
@@ -426,7 +548,69 @@ export async function setInstanceStatus(project, instanceId, status, { auth, req
       logger.error({ err, instance: instance.publicId }, 'Could not recompute grants of a restored connector instance; they stay refused until recomputed');
     }
   }
-  return (await listInstances(project)).find((i) => i.id === instance.publicId);
+  return instanceDetails(project, instance.publicId);
+}
+
+// ------------------------------------------------------------ heartbeat
+
+/**
+ * POST /api/v2/connectors/:instanceId/heartbeat. `auth` comes from authenticateCredentialV2 with the
+ * instance form, so the signature, nonce, mode, the instance's project and its holding key are
+ * already checked. The path must name the instance the request was signed for.
+ *
+ * The write is one conditional update outside any transaction: it matches only an active instance,
+ * and only if no later heartbeat is already stored, so it never brings back a revoked instance,
+ * never goes back in time, and never holds a lock a registration or revocation waits on for long.
+ * A registration transaction that meets it retries on fresh reads; a revocation that commits first
+ * makes it match nothing, and the heartbeat is refused.
+ */
+export async function recordHeartbeat(auth, instanceId, body) {
+  const { instance } = auth;
+  if (instanceId !== instance.publicId) throw forbidden('The instance in the path is not the one this request was signed for', 'INSTANCE_MISMATCH');
+  validateHeartbeat(body);
+  const now = new Date();
+  const beat = {
+    at: now,
+    // Which key sent it: a heartbeat counts only while that key still holds the instance.
+    credential: auth.credential._id,
+    manifestDigest: body.manifestDigest,
+    status: body.status,
+    ...(body.queue?.pendingEvents !== undefined ? { pendingEvents: body.queue.pendingEvents } : {}),
+    ...(body.queue?.oldestPendingSeconds !== undefined ? { oldestPendingSeconds: body.queue.oldestPendingSeconds } : {}),
+    ...(body.lastEventAt ? { lastEventAt: new Date(body.lastEventAt) } : {}),
+    ...(body.errors ? { errorCounts: Object.entries(body.errors).sort(([a], [b]) => (a < b ? -1 : 1)).map(([code, count]) => ({ code, count })) } : {}),
+    ...(body.codes ? { codes: [...body.codes].sort() } : {}),
+  };
+  await hook('heartbeatBeforeWrite', { instanceId: instance.publicId });
+  // The key is checked again just before the write: one revoked, expired or no longer holding the
+  // instance since authentication records nothing.
+  const holder = await ApiCredential.exists({ _id: auth.credential._id, instances: instance._id, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
+  if (!holder) {
+    const state = await ConnectorInstance.findById(instance._id).select('status').lean();
+    if (state?.status === 'revoked') throw revoked();
+    throw forbidden('This API key cannot act for this connector instance', 'INSTANCE_MISMATCH');
+  }
+  await hook('heartbeatAfterKeyCheck', { instanceId: instance.publicId });
+  const written = await ConnectorInstance.updateOne(
+    { _id: instance._id, status: 'active', $or: [{ 'heartbeat.at': { $exists: false } }, { 'heartbeat.at': { $lte: now } }] },
+    { $set: { heartbeat: beat }, $inc: { heartbeats: 1 } },
+    { writeConcern: BOOKKEEPING_WRITE },
+  );
+  const fresh = await ConnectorInstance.findById(instance._id).lean();
+  if (!fresh) throw new AppError(404, 'INSTANCE_UNKNOWN', 'This connector instance is not known');
+  if (fresh.status !== 'active') throw revoked();
+  // matchedCount 0 with an active instance: a later heartbeat (another API process) is already
+  // stored, and this one is older. It is accepted and not stored.
+  const [project, holders] = await Promise.all([
+    Project.findById(instance.project).select('connectorPolicy').lean(),
+    ApiCredential.find({ project: instance.project, instances: fresh._id, status: 'active', $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] }).select('_id').lean(),
+  ]);
+  const { heartbeatSeconds } = effectivePolicy(project);
+  return {
+    instanceId: fresh.publicId, recorded: written.matchedCount === 1,
+    health: instanceHealth(fresh, { now: Date.now(), heartbeatSeconds, holders: holders.map((c) => String(c._id)) }),
+    manifestDigest: fresh.manifestDigest, policyRevision: fresh.policyRevision, heartbeatSeconds,
+  };
 }
 
 // ------------------------------------------------------------ policy
@@ -470,6 +654,7 @@ export async function updatePolicy(project, change, { auth, req }) {
   // included and those created by a registration this transaction could not see, is recomputed in
   // its own transaction. The policy change is committed whatever happens here, so a failure is
   // logged and left fail-closed (requireGrant refuses, /self and the next registration repair).
+  await hook('policyBeforeSweep', { projectId: project._id, revision: policyRevisionOf(updated) });
   await sweepStaleInstances(project._id, policyRevisionOf(updated));
   return serializePolicy(updated);
 }

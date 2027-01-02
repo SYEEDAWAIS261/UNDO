@@ -55,7 +55,7 @@ export async function authenticateCredential(req) {
     // Written with the driver: Mongoose's create() passes w but drops wtimeoutMS, which would leave
     // this write waiting for a majority with no limit at all.
     await Nonce.collection.insertOne(
-      { credential: credential._id, nonce, expiresAt: new Date(Date.now() + 2 * MAX_CLOCK_SKEW_SECONDS * 1000) },
+      { credential: credential._id, nonce, expiresAt: nonceExpiry(timestamp) },
       { writeConcern: NONCE_WRITE },
     );
   } catch (error) {
@@ -93,6 +93,17 @@ export async function authenticateCredential(req) {
  *   6. on routes other than registration: the instance, which must be active and in the key's set
  * The project always comes from the key, and the instance from the signed header.
  */
+/**
+ * When a used nonce may be forgotten: only after its request can no longer pass the timestamp check.
+ * A timestamp is accepted while the whole seconds of now are at most MAX_CLOCK_SKEW_SECONDS past it,
+ * that is until (timestamp + skew + 1) seconds, so the nonce is kept at least that long, and never
+ * less than twice the clock window from now (07 section 2). Expiry is only ever late, never early.
+ */
+export function nonceExpiry(timestamp, nowMs = Date.now()) {
+  const acceptedUntilMs = (Number(timestamp) + MAX_CLOCK_SKEW_SECONDS + 1) * 1000;
+  return new Date(Math.max(nowMs + 2 * MAX_CLOCK_SKEW_SECONDS * 1000, acceptedUntilMs + MAX_CLOCK_SKEW_SECONDS * 1000));
+}
+
 export const SUPPORTED_PROTOCOLS = Object.freeze(['2.0']);
 const INSTANCE_KEY = /^[A-Za-z0-9_-]{22,64}$/;
 const INSTANCE_LINE = /^cin_[a-z0-9]{24}$/;
@@ -147,7 +158,7 @@ export async function authenticateCredentialV2(req, { instanceForm }) {
 
   try {
     await Nonce.collection.insertOne(
-      { credential: credential._id, nonce, expiresAt: new Date(Date.now() + 2 * MAX_CLOCK_SKEW_SECONDS * 1000) },
+      { credential: credential._id, nonce, expiresAt: nonceExpiry(timestamp) },
       { writeConcern: NONCE_WRITE },
     );
   } catch (error) {

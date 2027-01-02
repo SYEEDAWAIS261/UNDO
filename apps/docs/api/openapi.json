@@ -1714,7 +1714,7 @@
           "Credentials"
         ],
         "summary": "Create an API key",
-        "description": "The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).\n\n`mode` (fixed at creation): `legacy` (the default) makes a v1 key, which works on v1 routes only and can hold v1 scopes only. `single_instance` and `multi_instance` make protocol v2 connector keys, which work on `/api/v2` routes only (v1 routes refuse them with 403 `PROTOCOL_DOWNGRADE_REFUSED`) and may also hold `connector:register` and `snapshots:write`, sent in `connectorScopes` (`scopes` keeps the v1 names only); without either they get `events:write`, `restores:handle`, `connector:register` and `snapshots:write`. A `single_instance` key starts pending and is bound by its first registration, or is bound at once with `bindTo` (a connector instance id). `bindTo` with `rekey: true` lets its first registration present a new instance key for that instance, once, and needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`). A `multi_instance` key needs `instanceLimit` (1–100) and `connectorIds`, the connector policy `credentials.allowMultiInstance` (403 `POLICY_VIOLATION`), the plan feature (402 `PLAN_FEATURE_REQUIRED`) and a confirmed authenticator code.",
+        "description": "The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).\n\n`mode` (fixed at creation): `legacy` (the default) makes a v1 key, which works on v1 routes only and can hold v1 scopes only. `single_instance` and `multi_instance` make protocol v2 connector keys, which work on `/api/v2` routes only (v1 routes refuse them with 403 `PROTOCOL_DOWNGRADE_REFUSED`) and may also hold `connector:register` and `snapshots:write`, sent in `connectorScopes` (`scopes` keeps the v1 names only); without either they get `events:write`, `restores:handle`, `connector:register` and `snapshots:write`. A `single_instance` key starts pending and is bound by its first registration, or is bound at once with `bindTo` (a connector instance id), which needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`). `bindTo` with `rekey: true` lets its first registration present a new instance key for that instance, once. A project holds at most 10 usable keys (active and not expired; 409 `TOO_MANY_KEYS`). A `multi_instance` key needs `instanceLimit` (1–100) and `connectorIds`, the connector policy `credentials.allowMultiInstance` (403 `POLICY_VIOLATION`), the plan feature (402 `PLAN_FEATURE_REQUIRED`) and a confirmed authenticator code.",
         "operationId": "post_projects_id_credentials",
         "security": [
           {
@@ -1853,7 +1853,7 @@
           "Credentials"
         ],
         "summary": "Replace an API key",
-        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key's scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`). A protocol v2 key also lists the v2-only scopes to keep in `connectorScopes`. A replacement for a `multi_instance` key, or for a key with an unused rekey, needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`), and a `multi_instance` replacement also needs the connector policy and plan feature.",
+        "description": "Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key's scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`). A protocol v2 key lists its v1 scopes in `scopes` and its v2-only scopes in `connectorScopes`; a list left out keeps what the old key holds of that kind, unless `exactScopes: true` makes the lists sent the whole new set (at least one scope, 400 `VALIDATION_ERROR`). An expired key cannot be replaced (409 `CREDENTIAL_EXPIRED`); the replacement keeps the old key's expiry. While `graceMinutes` keeps the old key working, both count toward the limit of 10 usable keys (409 `TOO_MANY_KEYS`); with 0 the count does not change. A replacement for a `multi_instance` key, or for a key with an unused rekey, needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`), and a `multi_instance` replacement also needs the connector policy and plan feature.",
         "operationId": "post_projects_id_credentials_rotate",
         "security": [
           {
@@ -1916,6 +1916,9 @@
                       ]
                     },
                     "description": "Protocol v2 keys only"
+                  },
+                  "exactScopes": {
+                    "description": "Protocol v2 keys only: true makes `scopes` and `connectorScopes` the whole new set"
                   }
                 },
                 "required": [
@@ -6488,7 +6491,7 @@
           "Billing"
         ],
         "summary": "Switch plan (development mode only)",
-        "description": "No payment provider is connected. In production this returns 501 and changes nothing.",
+        "description": "No payment provider is connected. In production this returns 501 and changes nothing. Switching to the plan the organization already has changes nothing and records nothing.",
         "operationId": "post_billing_plan",
         "security": [
           {
@@ -7752,7 +7755,8 @@
         "tags": [
           "Integrations"
         ],
-        "summary": "Connector instances of a project, with their grants",
+        "summary": "Connector instances of a project, with their grants and health",
+        "description": "Newest first, `limit` per page (at most 100). Each instance has its derived `health`: `healthy`, `degraded` (reported by its last heartbeat), `stale` (more than 3 heartbeat intervals without one), `drifted` (its last heartbeat echoed another manifest digest than the one granted), `no_credential` (no active key holds it), `revoked`, or `unknown` (no heartbeat yet). `health` at the top counts every instance of the project by state; `total` counts them all. Also returns the connector policy.",
         "operationId": "get_projects_id_connectors",
         "security": [
           {
@@ -7767,6 +7771,28 @@
             "schema": {
               "type": "string",
               "maxLength": 64
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 1,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
             }
           }
         ],
@@ -8045,7 +8071,7 @@
           "Connectors (protocol v2)"
         ],
         "summary": "Register or re-register a connector instance",
-        "description": "Signed with protocol v2 and the bootstrap instance line `x-undo-instance: register:<instanceKey>`, which must equal `instanceKey` in the body. Body: `{protocol: {supported: [\"2.0\"]}, instanceKey, manifest}`; the manifest follows docs/protocol/v2/schemas/manifest.schema.json. Idempotent per (project, instanceKey): a retry or a re-registration returns the same `instanceId`. The same instance key with another `connector.id` is refused with 409 `INSTANCE_KEY_CONFLICT`. A pending single_instance key is bound by its first registration; any other key, or a racing second registration, is refused with 403 `INSTANCE_MISMATCH`. Returns the granted capabilities per resource (declared ∩ project policy), their digests, every downgrade with its reason, and the policy revision. Every assurance is `declared` until conformance testing exists. Errors: 400 `INSTANCE_FORM_INVALID`, `INSTANCE_KEY_MISMATCH`, `PROTOCOL_UNSUPPORTED`, `VALIDATION_ERROR` and the JSON input codes (`INVALID_JSON`, `DUPLICATE_KEY`, `LONE_SURROGATE`, `INVALID_NUMBER`, `NUMBER_OUT_OF_RANGE`, `FORBIDDEN_KEY`, `TOO_DEEP`); 403 `CREDENTIAL_MODE_NOT_ALLOWED` (a legacy key), `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `INSTANCE_LIMIT_REACHED`, `POLICY_VIOLATION`, `INSUFFICIENT_SCOPE`; 409 `INSTANCE_KEY_CONFLICT`; 422 `MANIFEST_INVALID` with the JSON pointer of the failure.\n\nNeeds a protocol v2 signed request (`signedRequestV2`). Legacy (v1) keys are refused with 403 `CREDENTIAL_MODE_NOT_ALLOWED`.\n\nAPI key scopes: connector:register. A key without them is refused with 403 INSUFFICIENT_SCOPE.\n\nErrors use the v1 envelope. `details` carries codes and JSON pointers only, never a value from the request.",
+        "description": "Signed with protocol v2 and the bootstrap instance line `x-undo-instance: register:<instanceKey>`, which must equal `instanceKey` in the body. Body: `{protocol: {supported: [\"2.0\"]}, instanceKey, manifest}`; the manifest follows docs/protocol/v2/schemas/manifest.schema.json. Idempotent per (project, instanceKey): a retry or a re-registration returns the same `instanceId`. The same instance key with another `connector.id` is refused with 409 `INSTANCE_KEY_CONFLICT`. A pending single_instance key is bound by its first registration; any other key, or a racing second registration, is refused with 403 `INSTANCE_MISMATCH`. Returns the granted capabilities per resource (declared ∩ project policy), their digests, every downgrade with its reason, and the policy revision. Every assurance is `declared` until conformance testing exists. Errors: 400 `INSTANCE_FORM_INVALID`, `INSTANCE_KEY_MISMATCH`, `PROTOCOL_UNSUPPORTED`, `VALIDATION_ERROR` and the JSON input codes (`INVALID_JSON`, `DUPLICATE_KEY`, `LONE_SURROGATE`, `INVALID_NUMBER`, `NUMBER_OUT_OF_RANGE`, `FORBIDDEN_KEY`, `TOO_DEEP`); 401 `PROJECT_DELETED`; 403 `CREDENTIAL_MODE_NOT_ALLOWED` (a legacy key), `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `INSTANCE_LIMIT_REACHED`, `POLICY_VIOLATION`, `INSUFFICIENT_SCOPE`, `PROJECT_SUSPENDED`; 409 `INSTANCE_KEY_CONFLICT`; 422 `MANIFEST_INVALID` with the JSON pointer of the failure; 429 `RATE_LIMITED` after 20 registrations of one instance key with one API key, or 300 with one API key, within 10 minutes. A project deleted (401 `PROJECT_DELETED`) or suspended (403 `PROJECT_SUSPENDED`) gets no registration; a new instance is refused even when that happens while its registration runs.\n\nNeeds a protocol v2 signed request (`signedRequestV2`). Legacy (v1) keys are refused with 403 `CREDENTIAL_MODE_NOT_ALLOWED`.\n\nAPI key scopes: connector:register. A key without them is refused with 403 INSUFFICIENT_SCOPE.\n\nErrors use the v1 envelope. `details` carries codes and JSON pointers only, never a value from the request.",
         "operationId": "v2_post_connectors_register",
         "security": [
           {
@@ -8095,6 +8121,72 @@
                     "$ref": "#/components/schemas/ConnectorManifest"
                   }
                 }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Success"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/connectors/{instanceId}/heartbeat": {
+      "servers": [
+        {
+          "url": "/api/v2"
+        }
+      ],
+      "post": {
+        "tags": [
+          "Connectors (protocol v2)"
+        ],
+        "summary": "Report that the instance is running",
+        "description": "Send every `policy.heartbeatSeconds` (from the registration response; default 60). Signed with protocol v2 and `x-undo-instance: cin_…`, which must equal `:instanceId` (403 `INSTANCE_MISMATCH`). Body (docs/protocol/v2/schemas/heartbeat.schema.json): `manifestDigest` (the value of the last registration, echoed unchanged), `status` (`ok` or `degraded`), and optionally `queue: {pendingEvents, oldestPendingSeconds}`, `lastEventAt`, `errors` (counts by error code) and `codes` (status codes). Codes, counts and times only: anything else is refused with 400 `VALIDATION_ERROR` and the JSON pointer of the first failure. Needs no scope beyond holding the instance: it changes nothing but health. Returns the derived `health`, the granted `manifestDigest` (a different one means the instance is `drifted` until it registers again), the `policyRevision` and the current `heartbeatSeconds`. `recorded` is false when a later heartbeat was already stored. Errors: 400 `INSTANCE_FORM_INVALID`, `VALIDATION_ERROR` and the JSON input codes; 403 `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `CREDENTIAL_MODE_NOT_ALLOWED`; 404 `INSTANCE_UNKNOWN`.\n\nNeeds a protocol v2 signed request (`signedRequestV2`). Legacy (v1) keys are refused with 403 `CREDENTIAL_MODE_NOT_ALLOWED`.\n\nAPI key scopes: none. Any active API key can call it.\n\nErrors use the v1 envelope. `details` carries codes and JSON pointers only, never a value from the request.",
+        "operationId": "v2_post_connectors_instanceId_heartbeat",
+        "security": [
+          {
+            "signedRequestV2": []
+          }
+        ],
+        "x-undo-scopes": "none: any active API key",
+        "x-undo-instance-form": "cin_<id>",
+        "parameters": [
+          {
+            "name": "instanceId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^cin_[a-z0-9]{24}$"
+            },
+            "description": "The installation id; it must equal the signed x-undo-instance header."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConnectorHeartbeat"
               }
             }
           }
@@ -9696,6 +9788,67 @@
                 }
               }
             ]
+          }
+        }
+      },
+      "ConnectorHeartbeat": {
+        "title": "POST /api/v2/connectors/:instanceId/heartbeat body (protocol 2.0, proposed)",
+        "description": "Counts and codes only, never payloads or free text. Health never changes history and never upgrades capabilities. See 08-health-and-capabilities.md.",
+        "type": "object",
+        "required": [
+          "manifestDigest",
+          "status"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "manifestDigest": {
+            "type": "string",
+            "pattern": "^sha256:[0-9a-f]{64}$",
+            "description": "The digest the server returned at the last registration, echoed unchanged."
+          },
+          "status": {
+            "enum": [
+              "ok",
+              "degraded"
+            ]
+          },
+          "queue": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "pendingEvents": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "oldestPendingSeconds": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "lastEventAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "errors": {
+            "type": "object",
+            "maxProperties": 50,
+            "propertyNames": {
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+            },
+            "additionalProperties": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          "codes": {
+            "type": "array",
+            "maxItems": 50,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "pattern": "^[A-Z][A-Z0-9_]{1,63}$"
+            }
           }
         }
       },

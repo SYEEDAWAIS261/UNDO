@@ -9,7 +9,7 @@ import { useAct, useGet } from '../../hooks/useApi.js';
 import { Panel } from '../../components/Layout.jsx';
 import { ConfirmDialog, CopyButton, Empty, Note, QueryView, SecretsDialog } from '../../components/Feedback.jsx';
 import { Field, FormError, useZodForm } from '../../components/Forms.jsx';
-import { DataTable, Time } from '../../components/Lists.jsx';
+import { DataTable, Pager, Time } from '../../components/Lists.jsx';
 import { Status } from '../../components/Status.jsx';
 import { formatDate, plural } from '../../utils/format.js';
 import { credentialSecrets } from './CreateProject.jsx';
@@ -121,7 +121,8 @@ export default function Credentials() {
   const [rekey, setRekey] = useState(false);
   const [limit, setLimit] = useState('10');
   const [connectorIds, setConnectorIds] = useState('');
-  const connectors = useGet(`/projects/${project.id}/connectors`);
+  const [instancePage, setInstancePage] = useState(1);
+  const connectors = useGet(`/projects/${project.id}/connectors?page=${instancePage}&limit=50`);
   const instances = connectors.data?.instances || [];
   const multiAllowed = Boolean(connectors.data?.policy?.credentials.allowMultiInstance);
   const v2 = kind !== 'legacy';
@@ -131,7 +132,9 @@ export default function Credentials() {
   const startRotate = (c) => { setRotating(c); setKeep(c.scopes); };
   // While approvers must step up, a key that can approve is made only after a fresh code.
   const stepUp = useStepUp();
-  const rotate = useAct(() => stepUp.run(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), ...splitScopes(keep, catalog) })), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
+  // A v2 key sends the whole new set: a kind with nothing ticked is left out and, with exactScopes, dropped.
+  const rotationScopes = (c) => (c.mode === 'legacy' ? splitScopes(keep, catalog) : { ...splitScopes(keep, catalog), exactScopes: true });
+  const rotate = useAct(() => stepUp.run(() => api.post(`${path}/rotate`, { credentialId: rotating.id, graceMinutes: Number(grace), ...rotationScopes(rotating) })), { onSuccess: (d) => { setRotating(null); setSecret(d.credential); } });
   const revoke = useAct(() => api.delete(`${path}/${revoking.id}`), { success: 'The key was revoked', onSuccess: () => setRevoking(null) });
   const closeCreate = () => { setCreating(false); setPreset('connector'); setCustom([]); setKind('legacy'); setBindTo(''); setRekey(false); };
   const chooseKind = (value) => { setKind(value); setPreset('connector'); setCustom([]); };
@@ -156,7 +159,8 @@ export default function Credentials() {
         )}</QueryView>
       </Panel>
       <p className="text-muted mt-3">Never put a secret key in browser or mobile code. <Link to="/docs/security">Security guide</Link></p>
-      <ConnectorInstances project={project} query={connectors} stepUp={stepUp} />
+      <ConnectorInstances project={project} query={connectors} page={instancePage} onPage={setInstancePage} stepUp={stepUp} />
+      <ConnectorPolicy project={project} policy={connectors.data?.policy} stepUp={stepUp} />
 
       {stepUp.dialog}
       <Modal show={creating && !stepUp.asking} onHide={closeCreate} centered aria-labelledby="new-key"><form noValidate onSubmit={form.submit(async (v) => {
@@ -253,33 +257,132 @@ export default function Credentials() {
   );
 }
 
-const HEALTH = { ok: 'Has an active key', no_credential: 'No active key' };
+/** Derived by the API from heartbeats, keys and status (docs/protocol/v2/08 section 2). */
+const HEALTH = {
+  healthy: ['good', 'Healthy', 'Heartbeats arrive on time.'],
+  degraded: ['warn', 'Degraded', 'Its last heartbeat reported a problem.'],
+  stale: ['bad', 'Not responding', 'No heartbeat for more than three intervals.'],
+  drifted: ['warn', 'Manifest changed', 'It reports another manifest than the one granted. It should register again.'],
+  no_credential: ['warn', 'No active key', 'No usable key holds it. Create a key tied to it to connect it again.'],
+  revoked: ['', 'Revoked', 'Its registrations are refused until an owner restores it.'],
+  unknown: ['', 'No heartbeat yet', 'It registered but has not sent a heartbeat.'],
+};
+const ATTENTION = ['stale', 'degraded', 'drifted', 'no_credential'];
 
-/** Protocol v2 connector installations and what the server granted each of them. */
-function ConnectorInstances({ project, query, stepUp }) {
+function Health({ value }) {
+  const [tone, label] = HEALTH[value] || ['', value];
+  return <span className={`status ${tone}`}>{label}</span>;
+}
+
+/** Codes and counts from the last heartbeat. Nothing else is stored. */
+function HeartbeatDetail({ instance }) {
+  const beat = instance.heartbeat;
+  if (!beat) return <span className="sub">{HEALTH[instance.health]?.[2]}</span>;
+  const errors = beat.errors.map((e) => `${e.code} ×${e.count}`).join(', ');
+  return (
+    <span className="sub">
+      {HEALTH[instance.health]?.[2]}
+      {beat.pendingEvents !== null && ` ${plural(beat.pendingEvents, 'change')} waiting to be sent.`}
+      {errors && ` Errors: ${errors}.`}
+      {beat.codes.length > 0 && ` Status: ${beat.codes.join(', ')}.`}
+    </span>
+  );
+}
+
+/** Protocol v2 connector installations, their health and what the server granted each of them. */
+function ConnectorInstances({ project, query, page, onPage, stepUp }) {
   const [revoking, setRevoking] = useState(null);
   const base = `/projects/${project.id}/connectors`;
   const revoke = useAct(() => api.post(`${base}/${revoking.id}/revoke`), { success: 'The installation was revoked', onSuccess: () => setRevoking(null) });
   const restore = useAct((id) => stepUp.run(() => api.post(`${base}/${id}/restore`)), { success: 'The installation was restored. Create a key tied to it to connect it again' });
-  if (!query.data?.instances.length) return null;
+  const data = query.data;
+  if (!data?.total) return null;
+  const attention = ATTENTION.reduce((n, h) => n + (data.health[h] || 0), 0);
+  const counts = Object.entries(data.health).filter(([, n]) => n > 0).map(([h, n]) => `${n} ${HEALTH[h][1].toLowerCase()}`).join(', ');
   return (
     <>
-      <Panel className="mt-4" title="Protocol v2 connector installations" text="Each installation registered itself with a protocol v2 key. What it may do is the lower of what it declares and the project policy. Nothing is marked as tested until conformance tests exist.">
-        <DataTable caption="Connector installations" rows={query.data.instances} columns={[
+      <Panel className="mt-4" title="Protocol v2 connector installations" text={`${plural(data.total, 'installation')}: ${counts}. What each may do is the lower of what it declares and the connector policy. Nothing is marked as tested until conformance tests exist.`}>
+        {attention > 0 && <Note tone="warn">{plural(attention, 'installation')} {attention === 1 ? 'needs' : 'need'} attention: not responding, degraded, reporting another manifest, or without an active key.</Note>}
+        <DataTable caption="Connector installations" rows={data.instances} columns={[
           { label: 'Connector', render: (i) => <div><strong style={{ fontWeight: 600 }}>{i.displayName || i.connectorId}</strong><span className="sub">{i.connectorId} {i.connectorVersion}</span></div> },
-          { label: 'Installation', render: (i) => <span className="d-inline-flex align-items-center"><code>{i.id}</code><CopyButton value={i.id} label="Copy installation id" /></span> },
-          { label: 'Resources', render: (i) => <div><span>{i.resources.filter((r) => r.status === 'active').map((r) => r.resource).join(', ') || 'None'}</span><span className="sub">{plural(i.resources.reduce((n, r) => n + r.downgrades.length, 0), 'capability', 'capabilities')} limited by policy</span></div> },
-          { label: 'Registered', render: (i) => <div><Time value={i.lastRegisteredAt} /><span className="sub">{plural(i.registrations, 'registration')}, policy revision {i.policyRevision}</span></div> },
-          { label: 'Status', render: (i) => <div><Status type="credential" value={i.status === 'revoked' ? 'revoked' : 'active'} /><span className="sub">{HEALTH[i.credential]}</span></div> },
+          { label: 'Installation', render: (i) => <div><span className="d-inline-flex align-items-center"><code>{i.id}</code><CopyButton value={i.id} label="Copy installation id" /></span><span className="sub">{i.heldBy.multi_instance ? 'Hosted runtime key' : i.heldBy.single_instance ? 'Own key' : 'No key'}</span></div> },
+          { label: 'Health', render: (i) => <div><Health value={i.health} /><HeartbeatDetail instance={i} /></div> },
+          { label: 'Last seen', render: (i) => <div><Time value={i.lastSeenAt} /><span className="sub">{i.heartbeat ? `${plural(i.heartbeats, 'heartbeat')}, ` : ''}{plural(i.registrations, 'registration')}</span></div> },
+          { label: 'Resources', render: (i) => <div><span>{i.resources.filter((r) => r.status === 'active').map((r) => r.resource).join(', ') || 'None'}</span><span className="sub">{plural(i.resources.reduce((n, r) => n + r.downgrades.length, 0), 'capability', 'capabilities')} limited by policy, revision {i.policyRevision}</span></div> },
           { label: 'Actions', hideLabel: true, right: true, render: (i) => (i.status === 'active'
             ? <Button size="sm" variant="outline-danger" onClick={() => setRevoking(i)}>Revoke</Button>
             : <Button size="sm" variant="outline" disabled={restore.isPending} onClick={() => restore.mutate(i.id)}>Restore</Button>) },
         ]} />
+        <Pager meta={{ page, limit: data.limit, total: data.total }} onPage={onPage} />
       </Panel>
       <ConfirmDialog show={Boolean(revoking)} title={`Revoke installation ${revoking?.id}`} confirmLabel="Revoke installation" tone="danger" busy={revoke.isPending} onClose={() => setRevoking(null)} onConfirm={() => revoke.mutate()}>
         No key can act for this installation any more, and its registrations are refused until an owner restores it.
       </ConfirmDialog>
     </>
+  );
+}
+
+const LEVELS = [['atomic_cas', 'Up to atomic compare-and-set'], ['checked_write', 'Up to checked writes'], ['unsupported', 'No field restores']];
+const MODES = [['full', 'Full'], ['after_only', 'After only'], ['id_only', 'Identifiers only']];
+
+/** The connector policy: what protocol v2 installations of this project may be granted. */
+function ConnectorPolicy({ project, policy, stepUp }) {
+  const [draft, setDraft] = useState(null);
+  const current = draft || policy;
+  const set = (change) => setDraft({ ...current, ...change, restore: { ...current.restore, ...change.restore }, capture: { ...current.capture, ...change.capture }, credentials: { ...current.credentials, ...change.credentials }, groups: { ...current.groups, ...change.groups } });
+  const save = useAct(() => {
+    const change = {};
+    for (const group of ['restore', 'capture', 'credentials', 'groups']) {
+      // Lists are sets: the same modes in another order are no change.
+      const norm = (v) => JSON.stringify(Array.isArray(v) ? [...v].sort() : v);
+      const diff = Object.fromEntries(Object.entries(current[group]).filter(([k, v]) => norm(v) !== norm(policy[group][k])));
+      if (Object.keys(diff).length) change[group] = diff;
+    }
+    if (current.heartbeatSeconds !== policy.heartbeatSeconds) change.heartbeatSeconds = Number(current.heartbeatSeconds);
+    return stepUp.run(() => api.patch(`/projects/${project.id}/connector-policy`, change));
+  }, { success: 'The connector policy was saved. Installations get the new grants', onSuccess: () => setDraft(null) });
+  if (!policy) return null;
+  const id = `policy-${project.id}`;
+  const check = (name, label, value, onChange, hint) => (
+    <div className="form-check">
+      <input className="form-check-input" type="checkbox" id={`${id}-${name}`} checked={Boolean(value)} onChange={(e) => onChange(e.target.checked)} />
+      <label className="form-check-label" htmlFor={`${id}-${name}`}>{label}</label>
+      {hint && <div className="form-text">{hint}</div>}
+    </div>
+  );
+  const modes = current.capture.allowedModes;
+  return (
+    <Panel className="mt-4" title="Connector policy" text={`Limits what protocol v2 installations are granted, whatever they declare. Revision ${policy.revision}: every change raises it and recomputes every installation's grants.`}>
+      <form className="form-stack" onSubmit={(e) => { e.preventDefault(); save.mutate(); }}>
+        <div className="form-grid">
+          <div>
+            <label className="form-label" htmlFor={`${id}-level`}>Field restores</label>
+            <select id={`${id}-level`} className="form-select" value={current.restore.maxLevel} onChange={(e) => set({ restore: { maxLevel: e.target.value } })}>
+              {LEVELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="form-label" htmlFor={`${id}-heartbeat`}>Heartbeat every (seconds)</label>
+            <input id={`${id}-heartbeat`} className="form-control" type="number" min={10} max={3600} value={current.heartbeatSeconds} onChange={(e) => set({ heartbeatSeconds: e.target.value === '' ? '' : Number(e.target.value) })} />
+            <div className="form-text">10 to 3600. An installation is shown as not responding after three missed heartbeats.</div>
+          </div>
+        </div>
+        {check('checked', 'Allow checked writes', current.restore.allowCheckedWrite, (v) => set({ restore: { allowCheckedWrite: v } }))}
+        {check('recreate', 'Allow recreating deleted records', current.restore.allowRecreate, (v) => set({ restore: { allowRecreate: v } }))}
+        {check('retry', 'Allow automatic retries', current.restore.autoRetry, (v) => set({ restore: { autoRetry: v } }), 'Only ever used with a conformance-tested retry fence.')}
+        <fieldset>
+          <legend className="form-label">Capture modes</legend>
+          {MODES.map(([v, l]) => check(`mode-${v}`, l, modes.includes(v), (on) => set({ capture: { allowedModes: on ? [...modes, v] : modes.filter((m) => m !== v) } })))}
+        </fieldset>
+        {check('groups', 'Allow restore groups across installations', current.groups.allowCrossInstance, (v) => set({ groups: { allowCrossInstance: v } }))}
+        {check('multi', 'Allow multi-instance keys for hosted runtimes', current.credentials.allowMultiInstance, (v) => set({ credentials: { allowMultiInstance: v } }), 'Turning this on asks for a new authenticator code. Your plan must include multi-instance keys.')}
+        {modes.length === 0 && <Note tone="warn">Choose at least one capture mode.</Note>}
+        <div className="row-flex">
+          <Button type="submit" disabled={!draft || save.isPending || modes.length === 0}>{save.isPending ? 'Saving…' : 'Save policy'}</Button>
+          {draft && <Button variant="outline" onClick={() => setDraft(null)}>Discard changes</Button>}
+        </div>
+      </form>
+    </Panel>
   );
 }
 

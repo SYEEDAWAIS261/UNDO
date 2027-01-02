@@ -9,7 +9,7 @@ import { hook } from '../utils/test-hooks.js';
 import {
   AuditLog, ContactMessage, EmailMessage, Event, Incident, Job, Organization, Plan, PlatformSetting, Project, RecoveryRequest, Subscription, UsageRecord, User, WorkerHeartbeat,
 } from '../models/index.js';
-import { audit } from '../services/audit.service.js';
+import { audit, auditEntry } from '../services/audit.service.js';
 import { connectionStatus } from '../services/connection.service.js';
 import { listPlans, serializePlan } from '../services/plan.service.js';
 import { revokeSessions } from '../services/session.service.js';
@@ -32,6 +32,19 @@ const escapeRegex = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 const search = z.object({ ...v.paging, q: z.string().trim().max(100).optional() });
 const page = (cursor, { page: p, limit }) => cursor.skip((p - 1) * limit).limit(limit);
 const limitValue = z.number().int().min(0).nullable();
+
+/** Names of the plan settings that differ between two stored plans: `limits.projects`, `price`, ... */
+function changedPlanSettings(before, after) {
+  const names = [];
+  const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+  for (const key of ['name', 'description', 'isPublic', 'sortOrder', 'features']) if (!same(before?.[key], after[key])) names.push(key);
+  if (!same(before?.price?.amount, after.price?.amount) || !same(before?.price?.currency, after.price?.currency)) names.push('price');
+  for (const group of ['limits', 'capabilities']) {
+    const keys = new Set([...Object.keys(before?.[group] || {}), ...Object.keys(after[group] || {})]);
+    for (const key of [...keys].sort()) if (!same(before?.[group]?.[key], after[group]?.[key])) names.push(`${group}.${key}`);
+  }
+  return names;
+}
 
 const route = (definition) => ({
   auth: 'admin', tag, ...definition,
@@ -179,7 +192,7 @@ export const adminRoutes = [
       capabilities: z.object({ bulkRecovery: z.boolean(), activityExport: z.boolean(), twoPersonApproval: z.boolean(), multiInstanceCredentials: z.boolean().optional() }),
       features: z.array(v.trimmed(120)).max(20), isPublic: z.boolean(),
     }),
-    handler: async ({ params, body }) => {
+    handler: async ({ auth, params, body, req }) => {
       // Capabilities are set one by one, so a client that does not send a newer flag leaves it as it is.
       const { capabilities, ...rest } = body;
       const flags = Object.fromEntries(Object.entries(capabilities).filter(([, on]) => on !== undefined).map(([k, on]) => [`capabilities.${k}`, on]));
@@ -192,6 +205,12 @@ export const adminRoutes = [
         if (updated && before?.capabilities?.multiInstanceCredentials === true && updated.capabilities.multiInstanceCredentials !== true) {
           await touchEntitlement(await organizationsOnPlan(params.id, session), session);
           await hook('entitlementBeforeCommit', { planKey: params.id });
+        }
+        // What changed, by setting name, in this transaction: it is recorded exactly when the change
+        // is. A save that changes nothing records nothing, so repeating a request adds no entry.
+        const changed = updated ? changedPlanSettings(before, updated) : [];
+        if (changed.length) {
+          await AuditLog.create([auditEntry({ category: 'admin', action: 'admin.plan_changed', auth, target: params.id, details: { changed }, req })], { session });
         }
         return updated;
       });

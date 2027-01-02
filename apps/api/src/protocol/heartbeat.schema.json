@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:undo:protocol:v2:schema:heartbeat",
+  "title": "POST /api/v2/connectors/:instanceId/heartbeat body (protocol 2.0, proposed)",
+  "description": "Counts and codes only, never payloads or free text. Health never changes history and never upgrades capabilities. See 08-health-and-capabilities.md.",
+  "type": "object",
+  "required": ["manifestDigest", "status"],
+  "additionalProperties": false,
+  "properties": {
+    "manifestDigest": { "type": "string", "pattern": "^sha256:[0-9a-f]{64}$", "description": "The digest the server returned at the last registration, echoed unchanged." },
+    "status": { "enum": ["ok", "degraded"] },
+    "queue": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pendingEvents": { "type": "integer", "minimum": 0 },
+        "oldestPendingSeconds": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "lastEventAt": { "type": "string", "format": "date-time" },
+    "errors": {
+      "type": "object",
+      "maxProperties": 50,
+      "propertyNames": { "pattern": "^[A-Z][A-Z0-9_]{1,63}$" },
+      "additionalProperties": { "type": "integer", "minimum": 0 }
+    },
+    "codes": { "type": "array", "maxItems": 50, "uniqueItems": true, "items": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]{1,63}$" } }
+  }
+}

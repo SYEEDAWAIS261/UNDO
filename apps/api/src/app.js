@@ -21,7 +21,8 @@ import { routes, v2Routes } from './routes/index.js';
 const keepRawBody = (req, _res, buffer) => { req.rawBody = buffer; };
 const jsonBody = (limit) => express.json({ limit, verify: keepRawBody, strict: true });
 
-export function createApp() {
+/** `maxInFlight` overrides MAX_INFLIGHT_REQUESTS, for tests of the shared budget. */
+export function createApp({ maxInFlight = env.MAX_INFLIGHT_REQUESTS } = {}) {
   const app = express();
   app.disable('x-powered-by');
   app.set('trust proxy', env.TRUST_PROXY_HOPS);
@@ -62,9 +63,14 @@ export function createApp() {
     allowedHeaders: ['Content-Type', 'Authorization', 'X-Requested-With'], exposedHeaders: ['X-Request-Id', 'Retry-After', 'Content-Disposition'],
   }));
 
+  // One in-flight budget for the whole process: v1 and v2 requests are counted together, so the
+  // limit is what MAX_INFLIGHT_REQUESTS says whatever mix of routes arrives.
+  const inFlight = overloadGuard(maxInFlight);
+  app.locals.inFlight = inFlight;
+
   const api = express.Router();
   api.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  api.use(overloadGuard(env.MAX_INFLIGHT_REQUESTS));
+  api.use(inFlight);
   api.use(apiLimiter);
   api.use((_req, _res, next) => {
     if (!isDatabaseReady()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'The service is temporarily unavailable. Try again shortly');
@@ -83,7 +89,7 @@ export function createApp() {
   // reader only after the signature over those bytes was checked (07 section 3).
   const apiV2 = express.Router();
   apiV2.use((_req, res, next) => { res.setHeader('Cache-Control', 'no-store'); next(); });
-  apiV2.use(overloadGuard(env.MAX_INFLIGHT_REQUESTS));
+  apiV2.use(inFlight);
   apiV2.use(apiLimiter);
   apiV2.use((_req, _res, next) => {
     if (!isDatabaseReady()) throw new AppError(503, 'DATABASE_UNAVAILABLE', 'The service is temporarily unavailable. Try again shortly');

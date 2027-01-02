@@ -2,6 +2,7 @@ import * as v from '../validators/common.js';
 import { requireProject } from '../services/access.service.js';
 import * as connectors from '../services/connector.service.js';
 import { requireFreshStepUp } from '../services/two-factor.service.js';
+import { countRegistration, REGISTRATION_LIMITS } from '../middleware/limits.js';
 
 const { z } = v;
 
@@ -12,6 +13,7 @@ const { z } = v;
 export const connectorV2Routes = [
   {
     method: 'post', path: '/connectors/register', auth: 'connector-v2', instanceForm: 'register', scopes: ['connector:register'],
+    afterAuth: countRegistration,
     tag: 'Connectors (protocol v2)', summary: 'Register or re-register a connector instance',
     description: 'Signed with protocol v2 and the bootstrap instance line `x-undo-instance: register:<instanceKey>`, which must equal `instanceKey` in the body. '
       + 'Body: `{protocol: {supported: ["2.0"]}, instanceKey, manifest}`; the manifest follows docs/protocol/v2/schemas/manifest.schema.json. '
@@ -19,8 +21,19 @@ export const connectorV2Routes = [
       + 'A pending single_instance key is bound by its first registration; any other key, or a racing second registration, is refused with 403 `INSTANCE_MISMATCH`. '
       + 'Returns the granted capabilities per resource (declared ∩ project policy), their digests, every downgrade with its reason, and the policy revision. Every assurance is `declared` until conformance testing exists. '
       + 'Errors: 400 `INSTANCE_FORM_INVALID`, `INSTANCE_KEY_MISMATCH`, `PROTOCOL_UNSUPPORTED`, `VALIDATION_ERROR` and the JSON input codes (`INVALID_JSON`, `DUPLICATE_KEY`, `LONE_SURROGATE`, `INVALID_NUMBER`, `NUMBER_OUT_OF_RANGE`, `FORBIDDEN_KEY`, `TOO_DEEP`); '
-      + '403 `CREDENTIAL_MODE_NOT_ALLOWED` (a legacy key), `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `INSTANCE_LIMIT_REACHED`, `POLICY_VIOLATION`, `INSUFFICIENT_SCOPE`; 409 `INSTANCE_KEY_CONFLICT`; 422 `MANIFEST_INVALID` with the JSON pointer of the failure.',
+      + '401 `PROJECT_DELETED`; 403 `CREDENTIAL_MODE_NOT_ALLOWED` (a legacy key), `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `INSTANCE_LIMIT_REACHED`, `POLICY_VIOLATION`, `INSUFFICIENT_SCOPE`, `PROJECT_SUSPENDED`; 409 `INSTANCE_KEY_CONFLICT`; 422 `MANIFEST_INVALID` with the JSON pointer of the failure; '
+      + `429 \`RATE_LIMITED\` after ${REGISTRATION_LIMITS.perInstanceKey} registrations of one instance key with one API key, or ${REGISTRATION_LIMITS.perKey} with one API key, within ${REGISTRATION_LIMITS.windowMinutes} minutes. `
+      + 'A project deleted (401 `PROJECT_DELETED`) or suspended (403 `PROJECT_SUSPENDED`) gets no registration; a new instance is refused even when that happens while its registration runs.',
     handler: ({ auth, body, req }) => connectors.register(auth, body, req),
+  },
+  {
+    method: 'post', path: '/connectors/:instanceId/heartbeat', auth: 'connector-v2', instanceForm: 'instance', scopes: [],
+    tag: 'Connectors (protocol v2)', summary: 'Report that the instance is running',
+    description: 'Send every `policy.heartbeatSeconds` (from the registration response; default 60). Signed with protocol v2 and `x-undo-instance: cin_…`, which must equal `:instanceId` (403 `INSTANCE_MISMATCH`). '
+      + 'Body (docs/protocol/v2/schemas/heartbeat.schema.json): `manifestDigest` (the value of the last registration, echoed unchanged), `status` (`ok` or `degraded`), and optionally `queue: {pendingEvents, oldestPendingSeconds}`, `lastEventAt`, `errors` (counts by error code) and `codes` (status codes). Codes, counts and times only: anything else is refused with 400 `VALIDATION_ERROR` and the JSON pointer of the first failure. '
+      + 'Needs no scope beyond holding the instance: it changes nothing but health. Returns the derived `health`, the granted `manifestDigest` (a different one means the instance is `drifted` until it registers again), the `policyRevision` and the current `heartbeatSeconds`. `recorded` is false when a later heartbeat was already stored. '
+      + 'Errors: 400 `INSTANCE_FORM_INVALID`, `VALIDATION_ERROR` and the JSON input codes; 403 `INSTANCE_MISMATCH`, `INSTANCE_REVOKED`, `CREDENTIAL_MODE_NOT_ALLOWED`; 404 `INSTANCE_UNKNOWN`.',
+    handler: ({ auth, params, body }) => connectors.recordHeartbeat(auth, params.instanceId, body),
   },
   {
     method: 'get', path: '/connectors/self', auth: 'connector-v2', instanceForm: 'instance', scopes: [],
@@ -46,10 +59,13 @@ const policyBody = z.object({
 /** Dashboard routes (v1 router, signed-in users). Tagged Integrations: they show capabilities, never history. */
 export const connectorRoutes = [
   {
-    method: 'get', path: '/projects/:id/connectors', auth: 'user', tag: 'Integrations', summary: 'Connector instances of a project, with their grants', params: id,
-    handler: async ({ auth, params }) => {
+    method: 'get', path: '/projects/:id/connectors', auth: 'user', tag: 'Integrations', summary: 'Connector instances of a project, with their grants and health', params: id,
+    query: z.object({ page: z.coerce.number().int().min(1).max(1000).default(1), limit: z.coerce.number().int().min(1).max(connectors.INSTANCE_PAGE_LIMIT).default(50) }),
+    description: 'Newest first, `limit` per page (at most 100). Each instance has its derived `health`: `healthy`, `degraded` (reported by its last heartbeat), `stale` (more than 3 heartbeat intervals without one), `drifted` (its last heartbeat echoed another manifest digest than the one granted), `no_credential` (no active key holds it), `revoked`, or `unknown` (no heartbeat yet). '
+      + '`health` at the top counts every instance of the project by state; `total` counts them all. Also returns the connector policy.',
+    handler: async ({ auth, params, query }) => {
       const { project } = await requireProject(auth, params.id, 'project:read');
-      return { instances: await connectors.listInstances(project), policy: connectors.serializePolicy(project) };
+      return { ...(await connectors.listInstances(project, query)), policy: connectors.serializePolicy(project) };
     },
   },
   {

@@ -99,7 +99,7 @@ export const projectRoutes = [
     method: 'post', path: '/projects/:id/credentials', auth: 'user', tag: 'Credentials', status: 201, summary: 'Create an API key', params: id,
     description: 'The secret key is returned once, in this response. Without `scopes`, the key can record changes and apply restores (`events:write`, `restores:handle`). Scopes cannot be changed later. A key with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`).\n\n'
       + '`mode` (fixed at creation): `legacy` (the default) makes a v1 key, which works on v1 routes only and can hold v1 scopes only. `single_instance` and `multi_instance` make protocol v2 connector keys, which work on `/api/v2` routes only (v1 routes refuse them with 403 `PROTOCOL_DOWNGRADE_REFUSED`) and may also hold `connector:register` and `snapshots:write`, sent in `connectorScopes` (`scopes` keeps the v1 names only); without either they get `events:write`, `restores:handle`, `connector:register` and `snapshots:write`. '
-      + 'A `single_instance` key starts pending and is bound by its first registration, or is bound at once with `bindTo` (a connector instance id). `bindTo` with `rekey: true` lets its first registration present a new instance key for that instance, once, and needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`). '
+      + 'A `single_instance` key starts pending and is bound by its first registration, or is bound at once with `bindTo` (a connector instance id), which needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`). `bindTo` with `rekey: true` lets its first registration present a new instance key for that instance, once. A project holds at most 10 usable keys (active and not expired; 409 `TOO_MANY_KEYS`). '
       + 'A `multi_instance` key needs `instanceLimit` (1–100) and `connectorIds`, the connector policy `credentials.allowMultiInstance` (403 `POLICY_VIOLATION`), the plan feature (402 `PLAN_FEATURE_REQUIRED`) and a confirmed authenticator code.',
     body: z.object({
       name: v.trimmed(60), expiresInDays: z.number().int().min(1).max(730).nullish(),
@@ -132,14 +132,21 @@ export const projectRoutes = [
   },
   {
     method: 'post', path: '/projects/:id/credentials/rotate', auth: 'user', tag: 'Credentials', status: 201, summary: 'Replace an API key', params: id,
-    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`). A protocol v2 key also lists the v2-only scopes to keep in `connectorScopes`. A replacement for a `multi_instance` key, or for a key with an unused rekey, needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`), and a `multi_instance` replacement also needs the connector policy and plan feature.',
+    description: 'Returns a new key once. The old key keeps working for `graceMinutes`; 0 revokes it immediately. The new key keeps the old key\'s scopes, or the narrower list in `scopes`; adding a scope is refused with SCOPE_WIDENING. A replacement with `restores:approve`, in a project with `requireStepUpForApproval` on, needs a confirmed authenticator code in this session (403 `STEP_UP_REQUIRED`). A protocol v2 key lists its v1 scopes in `scopes` and its v2-only scopes in `connectorScopes`; a list left out keeps what the old key holds of that kind, unless `exactScopes: true` makes the lists sent the whole new set (at least one scope, 400 `VALIDATION_ERROR`). An expired key cannot be replaced (409 `CREDENTIAL_EXPIRED`); the replacement keeps the old key\'s expiry. While `graceMinutes` keeps the old key working, both count toward the limit of 10 usable keys (409 `TOO_MANY_KEYS`); with 0 the count does not change. A replacement for a `multi_instance` key, or for a key with an unused rekey, needs a confirmed authenticator code (403 `STEP_UP_REQUIRED`), and a `multi_instance` replacement also needs the connector policy and plan feature.',
     body: z.object({
+      // Exactly the pre-protocol-v2 fields and rules, so every v1 validation answer is unchanged.
       credentialId: z.string().max(64), graceMinutes: z.number().int().min(0).max(10080).default(0), scopes: v.scopeList.optional(),
       connectorScopes: connectorScopeList.optional(),
+      // Protocol v2 keys: true makes the lists the whole new set, so a kind that is left out is
+      // dropped; without it a kind that is left out is kept. Ignored for legacy keys, whose `scopes`
+      // list is always the whole set. Any other value is ignored, as an unknown field was before.
+      exactScopes: z.unknown().optional().describe('Protocol v2 keys only: true makes `scopes` and `connectorScopes` the whole new set'),
     }),
     handler: async ({ auth, params, body, req }) => {
       const { project } = await requireProject(auth, params.id, 'credential:manage');
-      return projects.rotateCredential(project, { credentialId: body.credentialId, graceMinutes: body.graceMinutes, scopes: joinScopes(body) }, { auth, req });
+      return projects.rotateCredential(project, {
+        credentialId: body.credentialId, graceMinutes: body.graceMinutes, scopes: body.scopes, connectorScopes: body.connectorScopes, exactScopes: body.exactScopes === true,
+      }, { auth, req });
     },
   },
   {

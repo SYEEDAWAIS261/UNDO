@@ -54,10 +54,10 @@ export const register = (api, key, instanceKey, manifest, options = {}) => v2(ap
 export const self = (api, key, instanceId, options = {}) => v2(api, key, { method: 'GET', path: '/api/v2/connectors/self', instance: instanceId, ...options });
 
 /** Signs a v1 request, as the v1 SDK does. */
-export function v1(api, key, { method = 'GET', path = '/api/v1/integrations/ping', body } = {}) {
+export function v1(api, key, { method = 'GET', path = '/api/v1/integrations/ping', body, timestamp, useNonce } = {}) {
   const raw = body === undefined ? '' : JSON.stringify(body);
-  const ts = String(Math.floor(Date.now() / 1000));
-  const n = nonce();
+  const ts = String(timestamp ?? Math.floor(Date.now() / 1000));
+  const n = useNonce ?? nonce();
   const signature = shared.signRequest({ secret: key.secretKey, method, path, timestamp: ts, nonce: n, body: raw });
   let r = api.http[method.toLowerCase()](path).set('x-undo-key', key.publicKey).set('x-undo-timestamp', ts).set('x-undo-nonce', n).set('x-undo-signature', signature);
   if (raw) r = r.set('Content-Type', 'application/json').send(raw);

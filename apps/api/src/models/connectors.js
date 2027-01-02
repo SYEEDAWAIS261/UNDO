@@ -48,6 +48,30 @@ export const ConnectorInstance = define('ConnectorInstance', {
   rekeyedAt: Date,
   /** When an owner last created a key bound to this instance. Written so that it conflicts with a revocation. */
   keyBoundAt: Date,
+  /**
+   * The last heartbeat (docs/protocol/v2/08 section 1), as received: codes, counts, times and the
+   * echoed manifest digest only, never free text or payloads. Written by a conditional update outside
+   * any transaction (connector.service.js recordHeartbeat). Absent until the first heartbeat.
+   */
+  heartbeat: {
+    type: {
+      _id: false,
+      at: Date,
+      /** The key that sent it. It counts for health only while that key still holds the instance. */
+      credential: ref('ApiCredential'),
+      manifestDigest: String,
+      status: { type: String, enum: ['ok', 'degraded'] },
+      pendingEvents: Number,
+      oldestPendingSeconds: Number,
+      lastEventAt: Date,
+      /** The heartbeat's `errors`, as a list: counts by error code. */
+      errorCounts: { type: [{ _id: false, code: String, count: Number }], default: undefined },
+      codes: { type: [String], default: undefined },
+    },
+    default: undefined,
+  },
+  /** How many heartbeats were recorded. */
+  heartbeats: { type: Number, default: 0 },
 }, {
   indexes: [
     // The registration identity: retries and re-registrations find the same instance.

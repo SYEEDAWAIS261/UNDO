@@ -100,7 +100,7 @@ export const apiLimiter = (req, res, next) => {
  * the owner of a sign-in challenge. Same store, logging and failure handling as a closed limiter:
  * when attempts cannot be counted, the attempt is refused with 503.
  */
-export function createAttemptCounter({ name, windowMs, limit, store = env.RATE_LIMIT_STORE, timeoutMs, log = logger }) {
+export function createAttemptCounter({ name, windowMs, limit, failMode = 'closed', store = env.RATE_LIMIT_STORE, timeoutMs, log = logger }) {
   const counter = store === 'mongo' ? new MongoRateLimitStore({ name, timeoutMs }) : new MemoryStore();
   counter.init({ windowMs });
   return async function countAttempt(key) {
@@ -109,15 +109,38 @@ export function createAttemptCounter({ name, windowMs, limit, store = env.RATE_L
       result = await counter.increment(String(key));
     } catch (error) {
       if (!(error instanceof RateLimitStoreError)) throw error;
-      storeFailed('closed', name, error, log);
+      storeFailed(failMode, name, error, log);
+      // open: the attempt goes on without being counted, as the other open limiters do.
+      if (failMode === 'open') return;
       throw unavailable();
     }
-    if (store === 'mongo') storeWorked('closed', log);
+    if (store === 'mongo') storeWorked(failMode, log);
     if (result.totalHits > limit) {
       const retryAfterSeconds = Math.max(1, Math.ceil((result.resetTime.getTime() - Date.now()) / 1000));
       throw new AppError(429, 'RATE_LIMITED', 'Too many attempts. Wait a few minutes and try again', { retryAfterSeconds });
     }
   };
+}
+
+/**
+ * Protocol v2 registrations, counted after the signature was checked, so only the key's holder can
+ * use them up. A registration writes an audit entry and runs a transaction, so a valid key could
+ * otherwise grow the audit log as fast as the general per-key limit allows. Per instance key it
+ * allows a restart loop to settle; per key it leaves room for a hosted runtime re-registering all of
+ * its instances (100 at most) several times. When counters cannot be read the registration goes on,
+ * as with the other API limiters.
+ */
+export const REGISTRATION_LIMITS = Object.freeze({ windowMinutes: 10, perInstanceKey: 20, perKey: 300 });
+const registrationsPerKey = createAttemptCounter({ name: 'v2-register-key', windowMs: REGISTRATION_LIMITS.windowMinutes * 60_000, limit: REGISTRATION_LIMITS.perKey, failMode: 'open' });
+const registrationsPerInstanceKey = createAttemptCounter({ name: 'v2-register-instance', windowMs: REGISTRATION_LIMITS.windowMinutes * 60_000, limit: REGISTRATION_LIMITS.perInstanceKey, failMode: 'open' });
+/**
+ * Counted per API key and per (API key, instance key): an instance key is not a secret, so another key
+ * of the project must never be able to use up an installation's registrations. Runs after the scope
+ * check, so only keys that may register spend anything.
+ */
+export async function countRegistration(auth) {
+  await registrationsPerKey(auth.credential.publicId);
+  await registrationsPerInstanceKey(`${auth.credential.publicId}:${auth.instanceKey}`);
 }
 
 /** Two-factor codes, per person: sign-in challenges and setup confirmations together. */

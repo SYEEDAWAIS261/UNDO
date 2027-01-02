@@ -106,6 +106,8 @@ Routes declare their access level, input schema and description as data (`utils/
 
 **Rules, not AI.** Detection counts records in a time window. It can explain every incident, and it never changes data.
 
+**Protocol v2 data lives apart from v1 history.** Connector installations, their resources and grants have collections of their own, and protocol v2 capture (M2) will store its events, record trackers and stream trackers in new v2 collections too. No instance field is added to the v1 `Event` or `ResourceState` collections and no v1 history query changes: every v1 read sees exactly what it saw before protocol v2, and the legacy instance `cin_legacy` is simply everything in the v1 collections. Views that show both read both (docs/protocol/v2/06 section 3).
+
 ## Known limits
 
 - Payments are not connected. Plans can be switched only in development mode, and nothing is charged.

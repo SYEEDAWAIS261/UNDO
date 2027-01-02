@@ -75,6 +75,8 @@ export function mountV2Routes(router, routes) {
     // Scopes before the body (01 section 2, step 4): a key that may not call the route never gets
     // its body parsed. v2 scopes are declared per route, never derived from the body.
     chain.push(async (req, _res, next) => { await enforceScopes(route, req); next(); });
+    // Limits that need to know who is calling: after the signature and the scopes, before the body.
+    if (route.afterAuth) chain.push(async (req, _res, next) => { await route.afterAuth(req.auth, req); next(); });
     chain.push((req, _res, next) => { req.v2Body = BODY_METHODS.has(route.method) ? strictBody(req) : undefined; next(); });
     chain.push(async (req, res) => {
       const body = route.parse ? route.parse(req.v2Body, req) : req.v2Body;
